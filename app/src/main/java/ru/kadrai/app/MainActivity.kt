@@ -389,19 +389,51 @@ class MainActivity : Activity() {
                         throw Exception(reason)
                     }
                     val json = JSONObject(body)
-                    val remaining = json.optDouble("remaining", Double.NaN)
-                    val base = json.optDouble("base", Double.NaN)
-                    if (remaining.isNaN() || base.isNaN()) {
+                    // Hugging Face returns GPU-seconds using API keys:
+                    // base, current (remaining), resetsAt, overquotaUsed, runs.
+                    val remainingSeconds = json.optDouble("current", Double.NaN)
+                    val baseSeconds = json.optDouble("base", Double.NaN)
+                    if (remainingSeconds.isNaN() || baseSeconds.isNaN()) {
                         throw Exception("Hugging Face вернул неожиданный ответ квоты: ${body.take(500)}")
                     }
-                    val resetsAt = json.optString("resets_at").takeIf { it.isNotBlank() && it != "null" }
-                    val remainingMinutes = remaining / 60.0
-                    val baseMinutes = base / 60.0
+                    val resetsAt = json.optString("resetsAt").takeIf { it.isNotBlank() && it != "null" }
+                    val overquotaUsed = json.optDouble("overquotaUsed", 0.0)
+                    val runs = json.optJSONObject("runs")
                     val message = buildString {
-                        append("Остаток ZeroGPU: %.1f мин из %.1f мин.".format(java.util.Locale.US, remainingMinutes, baseMinutes))
-                        if (resetsAt != null) append("\nСброс квоты: ").append(resetsAt)
-                        else append("\nВремя следующего сброса пока не указано.")
-                        append("\n\nЭто точные данные аккаунта. Если остаток есть, причина SSE event=error не в исчерпании базовой квоты.")
+                        append("Остаток ZeroGPU: %.1f сек (%.2f мин) из %.0f сек (%.1f мин).".format(
+                            java.util.Locale.US,
+                            remainingSeconds,
+                            remainingSeconds / 60.0,
+                            baseSeconds,
+                            baseSeconds / 60.0
+                        ))
+                        if (resetsAt != null) {
+                            val resetText = try {
+                                java.time.Instant.parse(resetsAt)
+                                    .atZone(java.time.ZoneId.systemDefault())
+                                    .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
+                            } catch (_: Exception) { resetsAt }
+                            append("\\nСброс GPU-квоты: ").append(resetText).append(" (местное время)")
+                        } else append("\\nВремя следующего сброса пока не указано.")
+                        if (runs != null) {
+                            append("\\nЗапуски: ")
+                                .append(runs.optInt("used", 0)).append(" из ")
+                                .append(runs.optInt("limit", 0))
+                                .append("; осталось: ").append(runs.optInt("remaining", 0))
+                            val runsReset = runs.optString("resetsAt").takeIf { it.isNotBlank() && it != "null" }
+                            if (runsReset != null) {
+                                val runsResetText = try {
+                                    java.time.Instant.parse(runsReset)
+                                        .atZone(java.time.ZoneId.systemDefault())
+                                        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                                } catch (_: Exception) { runsReset }
+                                append(" (сброс в ").append(runsResetText).append(")")
+                            }
+                        }
+                        if (overquotaUsed > 0.0) {
+                            append("\\nИспользовано сверх базовой квоты: %.1f сек.".format(java.util.Locale.US, overquotaUsed))
+                        }
+                        append("\\n\\nДанные получены напрямую из Hugging Face.")
                     }
                     runOnUiThread { status.text = message }
                 }
