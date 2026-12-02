@@ -333,7 +333,7 @@ class MainActivity : Activity() {
         try {
             connection.requestMethod = "GET"
             connection.connectTimeout = 30_000
-            connection.readTimeout = 8 * 60_000
+            connection.readTimeout = 20 * 60_000
             connection.setRequestProperty("Accept", "text/event-stream")
             val code = connection.responseCode
             if (code !in 200..299) {
@@ -366,7 +366,7 @@ class MainActivity : Activity() {
                                     raw
                                 }
                                 val message = when (parsed) {
-                                    null, JSONObject.NULL -> "Сервер вернул пустую ошибку. Диагностика SSE: " + eventTrace.joinToString(" | ")
+                                    null, JSONObject.NULL -> "Сервер вернул пустую ошибку."
                                     is JSONObject -> parsed.optString("message")
                                         .takeIf { it.isNotBlank() && it != "null" }
                                         ?: parsed.optString("error")
@@ -377,7 +377,7 @@ class MainActivity : Activity() {
                                     else -> parsed.toString().takeIf { it.isNotBlank() && it != "null" }
                                         ?: "Сервер Wan 2.2 вернул пустую ошибку. Попробуй повторить позже."
                                 }
-                                throw Exception(message)
+                                throw Exception(message + "\nДиагностика SSE: " + eventTrace.joinToString(" | "))
                             }
                             "generating" -> runOnUiThread {
                                 status.text = "Wan 2.2 генерирует видео. Это может занять несколько минут…"
