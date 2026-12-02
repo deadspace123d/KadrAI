@@ -153,7 +153,7 @@ class MainActivity : Activity() {
             text = "＋   Выбрать фотографию"
             isAllCaps = false
             textSize = 15f
-            setTextColor(white)
+            setTextColor(themed(white))
             background = panel(0xFF343052.toInt(), 16f)
             setPadding(dp(14), dp(10), dp(14), dp(10))
             setOnClickListener {
@@ -172,7 +172,7 @@ class MainActivity : Activity() {
         root.addView(space(9))
         prompt = EditText(this).apply {
             hint = "Например: камера плавно приближается, волосы развеваются на ветру…"
-            setHintTextColor(0xFF777E95.toInt())
+            setHintTextColor(themed(0xFF777E95.toInt()))
             setTextColor(white)
             textSize = 15f
             minLines = 4
@@ -285,6 +285,7 @@ class MainActivity : Activity() {
         pinnedReplica = null
         generate.isEnabled = false
         status.text = "Подготавливаю фотографию…"
+        val durationSeconds = doubleArrayOf(2.5, 3.5, 5.0)[durationSpinner.selectedItemPosition.coerceIn(0, 2)]
         worker.execute {
             try {
                 // One generation only: reducing the upload does not reduce Wan's server-side
@@ -294,7 +295,6 @@ class MainActivity : Activity() {
                 runOnUiThread { status.text = "Загружаю фотографию в Hugging Face…" }
                 val imagePath = uploadImage(imageBytes, token)
                 runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
-                val durationSeconds = doubleArrayOf(2.5, 3.5, 5.0)[durationSpinner.selectedItemPosition.coerceIn(0, 2)]
                 val eventId = submitGeneration(imagePath, text, imageBytes.size, token, durationSeconds)
                 runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
                 val videoUrl = waitForVideo(eventId, token)
@@ -404,7 +404,7 @@ class MainActivity : Activity() {
             .put(promptText)                 // prompt
             .put(4)                          // steps
             .put(DEFAULT_NEGATIVE_PROMPT)    // negative_prompt
-             .put(durationSeconds)              // duration_seconds
+            .put(durationSeconds)              // duration_seconds
             .put(1.0)                        // guidance_scale
             .put(1.0)                        // guidance_scale_2
             .put(42)                         // seed
