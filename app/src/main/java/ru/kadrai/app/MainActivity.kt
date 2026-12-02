@@ -457,7 +457,9 @@ class MainActivity : Activity() {
         val durationSeconds = doubleArrayOf(2.5, 3.5, 5.0)[durationSpinner.selectedItemPosition.coerceIn(0, 2)]
         worker.execute {
             try {
-                val imageBytes = imageAsJpegBytes(image, 832)
+                // Match the 512px input ceiling used by the passing live Wan 2.2 Fast test.
+                // Smaller inputs reduce free-GPU memory pressure and avoid failures on ordinary photos.
+                val imageBytes = imageAsJpegBytes(image, 512)
                 val videoFile = try {
                     runGenerationSession(HF_SPACE_BASE, false, imageBytes, text, token, durationSeconds)
                 } catch (backupError: Exception) {
