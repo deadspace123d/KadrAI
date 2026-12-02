@@ -13,6 +13,7 @@ jobs:
     steps:
       - name: Create app-compatible JPEG test image
         run: |
+          python -m pip install --quiet pillow
           python - <<'PY'
           from PIL import Image
           image = Image.new("RGB", (512, 512))
