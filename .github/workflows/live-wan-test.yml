@@ -20,19 +20,19 @@ jobs:
           python - <<'PY'
           import json, os
           from io import BytesIO
-          from PIL import Image, ImageDraw
+          from PIL import Image, ImageOps
           import httpx
+          import urllib.request
 
           base = os.environ["HF_SPACE_BASE"].rstrip("/")
-          image = Image.new("RGB", (512, 384), (86, 108, 132))
-          draw = ImageDraw.Draw(image)
-          draw.ellipse((140, 25, 372, 380), fill=(178, 126, 91), outline=(55, 39, 31), width=7)
-          draw.ellipse((205, 135, 230, 160), fill=(20, 18, 17))
-          draw.ellipse((286, 135, 311, 160), fill=(20, 18, 17))
-          draw.arc((215, 165, 305, 255), 10, 170, fill=(55, 24, 20), width=8)
+          sample_url = "https://huggingface.co/spaces/dream2589632147/Dream-wan2-2-fp8da-aoti-preview-2/resolve/main/wan_i2v_input.JPG"
+          with urllib.request.urlopen(sample_url, timeout=60) as response:
+              image = ImageOps.exif_transpose(Image.open(BytesIO(response.read()))).convert("RGB")
+          image.thumbnail((512, 512), Image.Resampling.LANCZOS)
           buf = BytesIO()
           image.save(buf, format="JPEG", quality=88)
           image_bytes = buf.getvalue()
+          print("Real photo fixture:", image.size, "JPEG bytes:", len(image_bytes))
 
           headers = {"User-Agent": "KadrAI-Android/1.3"}
           limits = httpx.Limits(max_connections=1, max_keepalive_connections=1, keepalive_expiry=600)
