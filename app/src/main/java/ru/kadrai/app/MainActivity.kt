@@ -259,7 +259,7 @@ class MainActivity : Activity() {
             throw Exception("Не удалось прочитать фотографию.")
         }
         var sample = 1
-        while (bounds.outWidth / sample > maxSideLimit || bounds.outHeight / sample > maxSideLimit) sample *= 2
+        while (bounds.outWidth / sample > maxSideLimit * 2 || bounds.outHeight / sample > maxSideLimit * 2) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         var bitmap = contentResolver.openInputStream(uri).use {
             BitmapFactory.decodeStream(it, null, options)
