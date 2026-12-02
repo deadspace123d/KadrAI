@@ -355,7 +355,7 @@ class MainActivity : Activity() {
                 while (true) {
                     val line = it.readLine() ?: break
                     if (line.isEmpty()) {
-                        val raw = dataLines.joinToString("\\n")
+                        val raw = dataLines.joinToString("\n")
                         eventTrace.add("event=" + eventName + " data=" + raw.take(1200))
                         if (eventTrace.size > 12) eventTrace.removeAt(0)
                         when (eventName) {
