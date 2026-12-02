@@ -173,7 +173,7 @@ class MainActivity : Activity() {
         prompt = EditText(this).apply {
             hint = "Например: камера плавно приближается, волосы развеваются на ветру…"
             setHintTextColor(themed(0xFF777E95.toInt()))
-            setTextColor(white)
+            setTextColor(themed(white))
             textSize = 15f
             minLines = 4
             gravity = Gravity.TOP
@@ -221,8 +221,8 @@ class MainActivity : Activity() {
         root.addView(space(9))
         hfTokenInput = EditText(this).apply {
             hint = "Токен Hugging Face (hf_...)"
-            setHintTextColor(0xFF777E95.toInt())
-            setTextColor(white)
+            setHintTextColor(themed(0xFF777E95.toInt()))
+            setTextColor(themed(white))
             textSize = 14f
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
