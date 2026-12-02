@@ -206,15 +206,38 @@ class MainActivity : Activity() {
         status.text = "Подготавливаю фотографию…"
         worker.execute {
             try {
-                val imageBytes = imageAsJpegBytes(image)
-                runOnUiThread { status.text = "Загружаю фотографию в Hugging Face…" }
-                val imagePath = uploadImage(imageBytes)
-                runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
-                val eventId = submitGeneration(imagePath, text, imageBytes.size)
-                runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
-                val videoUrl = waitForVideo(eventId)
-                runOnUiThread { status.text = "Загружаю готовый MP4 с того же сервера…" }
-                val videoFile = downloadVideoToCache(videoUrl)
+                val limits = listOf(512, 384, 256)
+                var completedVideo: File? = null
+                var lastError: Exception? = null
+                for ((attempt, maxSide) in limits.withIndex()) {
+                    try {
+                        // Each retry starts a fresh Gradio session: upload the photo again,
+                        // use a smaller VAE-friendly frame size, and pin the new connection.
+                        pinnedReplica = null
+                        httpClient.connectionPool.evictAll()
+                        val imageBytes = imageAsJpegBytes(image, maxSide)
+                        runOnUiThread {
+                            status.text = if (attempt == 0) "Загружаю фотографию в Hugging Face…"
+                                else "Повторная попытка: уменьшаю фото до $maxSide px…"
+                        }
+                        val imagePath = uploadImage(imageBytes)
+                        runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
+                        val eventId = submitGeneration(imagePath, text, imageBytes.size)
+                        runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
+                        val videoUrl = waitForVideo(eventId)
+                        runOnUiThread { status.text = "Загружаю готовый MP4 с того же сервера…" }
+                        completedVideo = downloadVideoToCache(videoUrl)
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
+                        val retryable = e.message?.contains("Сервер вернул пустую ошибку.") == true ||
+                            e.message?.contains("Wan 2.2 отклонил задачу") == true ||
+                            e.message?.contains("SSE-соединение закрылось") == true
+                        if (!retryable || attempt == limits.lastIndex) throw e
+                    }
+                }
+                val videoFile = completedVideo ?: throw (lastError
+                    ?: Exception("Не удалось получить видео после нескольких попыток."))
                 runOnUiThread {
                     generate.isEnabled = true
                     status.text = "Видео готово! Можно посмотреть или сохранить MP4."
@@ -229,21 +252,21 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun imageAsJpegBytes(uri: Uri): ByteArray {
+    private fun imageAsJpegBytes(uri: Uri, maxSideLimit: Int): ByteArray {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw Exception("Не удалось прочитать фотографию.")
         }
         var sample = 1
-        while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
+        while (bounds.outWidth / sample > maxSideLimit || bounds.outHeight / sample > maxSideLimit) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         var bitmap = contentResolver.openInputStream(uri).use {
             BitmapFactory.decodeStream(it, null, options)
         } ?: throw Exception("Не удалось открыть фотографию.")
         val maxSide = maxOf(bitmap.width, bitmap.height)
-        if (maxSide > 512) {
-            val scale = 512f / maxSide
+        if (maxSide > maxSideLimit) {
+            val scale = maxSideLimit.toFloat() / maxSide
             val resized = Bitmap.createScaledBitmap(
                 bitmap,
                 (bitmap.width * scale).toInt().coerceAtLeast(1),
@@ -252,6 +275,14 @@ class MainActivity : Activity() {
             )
             bitmap.recycle()
             bitmap = resized
+        }
+        // Wan's video VAE expects dimensions aligned to 16 pixels.
+        val alignedWidth = (bitmap.width / 16 * 16).coerceAtLeast(16)
+        val alignedHeight = (bitmap.height / 16 * 16).coerceAtLeast(16)
+        if (alignedWidth != bitmap.width || alignedHeight != bitmap.height) {
+            val aligned = Bitmap.createScaledBitmap(bitmap, alignedWidth, alignedHeight, true)
+            bitmap.recycle()
+            bitmap = aligned
         }
         val bytes = ByteArrayOutputStream()
         var quality = 88
