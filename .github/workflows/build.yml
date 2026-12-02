@@ -17,6 +17,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Check public Gradio API (non-blocking)
+        continue-on-error: true
+        env:
+          HF_SPACE_BASE: https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if curl --connect-timeout 15 --max-time 45 -fsS "$HF_SPACE_BASE/gradio_api/info" -o /tmp/gradio-info.json; then
+              python - <<'PY'
+          import json
+          with open("/tmp/gradio-info.json", encoding="utf-8") as f:
+              info = json.load(f)
+          if "generate_video" not in json.dumps(info):
+              raise SystemExit("Gradio API is reachable, but generate_video is missing from its schema")
+          print("Hugging Face Gradio API is reachable; generate_video endpoint is present.")
+          PY
+              exit $?
+            fi
+            echo "Space API check attempt $attempt failed; retrying..."
+            sleep 15
+          done
+          echo "::warning::Public Hugging Face Space API could not be verified; APK build will continue."
       - name: Build debug APK (retry transient repository errors)
         run: |
           for attempt in 1 2 3; do
