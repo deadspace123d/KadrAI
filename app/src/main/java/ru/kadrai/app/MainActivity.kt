@@ -276,7 +276,7 @@ class MainActivity : Activity() {
                 imageBytes.toRequestBody("image/jpeg".toMediaType()))
             .build()
         val request = Request.Builder()
-            .url("$"+"{HF_SPACE_BASE}/gradio_api/upload")
+            .url("${HF_SPACE_BASE}/gradio_api/upload")
             .header("User-Agent", "KadrAI-Android/1.2")
             .post(body)
             .build()
@@ -293,7 +293,7 @@ class MainActivity : Activity() {
     private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int): String {
         val file = JSONObject()
             .put("path", imagePath)
-            .put("url", "$"+"{HF_SPACE_BASE}/gradio_api/file=$"+"imagePath")
+            .put("url", "${HF_SPACE_BASE}/gradio_api/file=$"+"imagePath")
             .put("orig_name", "kadrai.jpg")
             .put("size", imageSize)
             .put("mime_type", "image/jpeg")
@@ -318,7 +318,7 @@ class MainActivity : Activity() {
             .put(true)
 
         val request = Request.Builder()
-            .url("$"+"{HF_SPACE_BASE}/gradio_api/call/generate_video")
+            .url("${HF_SPACE_BASE}/gradio_api/call/generate_video")
             .header("User-Agent", "KadrAI-Android/1.2")
             .post(JSONObject().put("data", data).toString()
                 .toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -334,7 +334,7 @@ class MainActivity : Activity() {
 
     private fun waitForVideo(eventId: String): String {
         val request = Request.Builder()
-            .url("$"+"{HF_SPACE_BASE}/gradio_api/call/generate_video/$"+"eventId")
+            .url("${HF_SPACE_BASE}/gradio_api/call/generate_video/$"+"eventId")
             .header("User-Agent", "KadrAI-Android/1.2")
             .header("Accept", "text/event-stream")
             .get()
