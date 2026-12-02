@@ -31,7 +31,8 @@ jobs:
           sample_url = "https://huggingface.co/spaces/dream2589632147/Dream-wan2-2-fp8da-aoti-preview-2/resolve/main/wan_i2v_input.JPG"
           with urllib.request.urlopen(sample_url, timeout=60) as response:
               image = ImageOps.exif_transpose(Image.open(BytesIO(response.read()))).convert("RGB")
-          image.thumbnail((512, 512), Image.Resampling.LANCZOS)
+          # Force a known-supported landscape frame for the diagnostic.
+          image = ImageOps.fit(image, (512, 384), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
           buf = BytesIO()
           image.save(buf, format="JPEG", quality=88)
           image_bytes = buf.getvalue()
