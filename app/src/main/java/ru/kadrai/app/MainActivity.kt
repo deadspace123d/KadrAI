@@ -66,24 +66,72 @@ class MainActivity : Activity() {
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
         settingsPrefs = getSharedPreferences("kadrai_settings", MODE_PRIVATE)
-        val isLightTheme = settingsPrefs.getBoolean("light_theme", false)
-        val pageBackground = if (isLightTheme) 0xFFF4F5FA.toInt() else 0xFF0B0D16.toInt()
+        // 0 — violet night, 1 — light, 2 — ocean blue, 3 — emerald, 4 — rose.
+        val themeIndex = settingsPrefs.getInt("theme_index", 0).coerceIn(0, 4)
+        val isLightTheme = themeIndex == 1
+        val pageBackground = when (themeIndex) {
+            1 -> 0xFFF4F5FA.toInt()
+            2 -> 0xFF081522.toInt()
+            3 -> 0xFF0B1916.toInt()
+            4 -> 0xFF1B1019.toInt()
+            else -> 0xFF0B0D16.toInt()
+        }
         window.statusBarColor = pageBackground
         window.navigationBarColor = pageBackground
         window.decorView.systemUiVisibility = if (isLightTheme)
             android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
 
-        fun themed(value: Int): Int = when (value) {
-            0xFF0B0D16.toInt() -> pageBackground
-            0xFF171A28.toInt() -> if (isLightTheme) 0xFFFFFFFF.toInt() else value
-            0xFF24283A.toInt() -> if (isLightTheme) 0xFFEEF0F7.toInt() else value
-            0xFF292D42.toInt(), 0xFF30344B.toInt() -> if (isLightTheme) 0xFFDDE1EC.toInt() else value
-            0xFFF4F5FF.toInt() -> if (isLightTheme) 0xFF202235.toInt() else value
-            0xFF9DA3B8.toInt() -> if (isLightTheme) 0xFF73798D.toInt() else value
-            0xFF777E95.toInt() -> if (isLightTheme) 0xFF858B9D.toInt() else value
-            0xFFB9AEFF.toInt() -> if (isLightTheme) 0xFF705CCB.toInt() else value
-            0xFF24203D.toInt() -> if (isLightTheme) 0xFFECE9FA.toInt() else value
-            else -> value
+        fun themed(value: Int): Int {
+            val accent = when (themeIndex) {
+                1 -> 0xFF705CCB.toInt()
+                2 -> 0xFF62B6FF.toInt()
+                3 -> 0xFF55D6A0.toInt()
+                4 -> 0xFFFF83B5.toInt()
+                else -> 0xFFB9AEFF.toInt()
+            }
+            return when (value) {
+                0xFF0B0D16.toInt() -> pageBackground
+                0xFF171A28.toInt() -> when (themeIndex) {
+                    1 -> 0xFFFFFFFF.toInt()
+                    2 -> 0xFF102338.toInt()
+                    3 -> 0xFF122820.toInt()
+                    4 -> 0xFF2A1723.toInt()
+                    else -> value
+                }
+                0xFF24283A.toInt() -> when (themeIndex) {
+                    1 -> 0xFFEEF0F7.toInt()
+                    2 -> 0xFF19334D.toInt()
+                    3 -> 0xFF1B3A30.toInt()
+                    4 -> 0xFF402236.toInt()
+                    else -> value
+                }
+                0xFF292D42.toInt(), 0xFF30344B.toInt() -> when (themeIndex) {
+                    1 -> 0xFFDDE1EC.toInt()
+                    2 -> 0xFF244762.toInt()
+                    3 -> 0xFF285344.toInt()
+                    4 -> 0xFF60334D.toInt()
+                    else -> value
+                }
+                0xFFF4F5FF.toInt() -> if (isLightTheme) 0xFF202235.toInt() else 0xFFF4F5FF.toInt()
+                0xFF9DA3B8.toInt() -> if (isLightTheme) 0xFF73798D.toInt() else 0xFFB3C0D2.toInt()
+                0xFF777E95.toInt() -> if (isLightTheme) 0xFF858B9D.toInt() else 0xFF8799AD.toInt()
+                0xFFB9AEFF.toInt(), 0xFF9C8CFF.toInt() -> accent
+                0xFF24203D.toInt() -> when (themeIndex) {
+                    1 -> 0xFFECE9FA.toInt()
+                    2 -> 0xFF18334D.toInt()
+                    3 -> 0xFF18392D.toInt()
+                    4 -> 0xFF402036.toInt()
+                    else -> value
+                }
+                0xFF343052.toInt() -> when (themeIndex) {
+                    1 -> 0xFFE7E1FF.toInt()
+                    2 -> 0xFF214D72.toInt()
+                    3 -> 0xFF20533F.toInt()
+                    4 -> 0xFF63304A.toInt()
+                    else -> value
+                }
+                else -> value
+            }
         }
         fun panel(color: Int, radius: Float = 22f, stroke: Int = 0): android.graphics.drawable.GradientDrawable =
             android.graphics.drawable.GradientDrawable().apply {
@@ -120,15 +168,23 @@ class MainActivity : Activity() {
         brandRow.addView(brand)
         brandRow.addView(ai)
         val themeButton = Button(this).apply {
-            text = if (isLightTheme) "☾" else "☼"
-            contentDescription = "Сменить тему приложения"
+            text = "🎨"
+            contentDescription = "Выбрать оформление приложения"
             isAllCaps = false
-            textSize = 19f
+            textSize = 18f
             setTextColor(themed(white))
             background = panel(0xFF24283A.toInt(), 14f)
             setOnClickListener {
-                settingsPrefs.edit().putBoolean("light_theme", !isLightTheme).apply()
-                recreate()
+                val themes = arrayOf("Фиолетовая ночь", "Светлая", "Океанская синяя", "Изумрудная", "Розовая")
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Оформление KadrAI")
+                    .setSingleChoiceItems(themes, themeIndex) { dialog, which ->
+                        settingsPrefs.edit().putInt("theme_index", which).apply()
+                        dialog.dismiss()
+                        recreate()
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .show()
             }
         }
         brandRow.addView(android.view.View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -249,7 +305,13 @@ class MainActivity : Activity() {
             setTextColor(0xFF111020.toInt())
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xFFB9A7FF.toInt(), 0xFF8F80F5.toInt())
+                when (themeIndex) {
+                    1 -> intArrayOf(0xFFB8A8FF.toInt(), 0xFF8F80F5.toInt())
+                    2 -> intArrayOf(0xFF62B6FF.toInt(), 0xFF347DD1.toInt())
+                    3 -> intArrayOf(0xFF55D6A0.toInt(), 0xFF239B72.toInt())
+                    4 -> intArrayOf(0xFFFF83B5.toInt(), 0xFFD84F8B.toInt())
+                    else -> intArrayOf(0xFFB9A7FF.toInt(), 0xFF8F80F5.toInt())
+                }
             ).apply { cornerRadius = dp(18).toFloat() }
             setOnClickListener { generateVideo() }
         }
