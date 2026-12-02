@@ -375,7 +375,7 @@ class MainActivity : Activity() {
                 val request = Request.Builder()
                     .url("https://huggingface.co/api/spaces/zero-gpu/quota")
                     .header("Authorization", "Bearer $token")
-                    .header("User-Agent", "KadrAI-Android/1.13")
+                    .header("User-Agent", "KadrAI-Android/1.14")
                     .get()
                     .build()
                 httpClient.newCall(request).execute().use { response ->
@@ -452,7 +452,6 @@ class MainActivity : Activity() {
             return
         }
         securePrefs.edit().putString("hf_token", token).apply()
-
         generate.isEnabled = false
         status.text = "Подготавливаю фотографию…"
         val durationSeconds = doubleArrayOf(2.5, 3.5, 5.0)[durationSpinner.selectedItemPosition.coerceIn(0, 2)]
@@ -460,14 +459,21 @@ class MainActivity : Activity() {
             try {
                 val imageBytes = imageAsJpegBytes(image, 832)
                 val videoFile = try {
-                    generateOnSpace(imageBytes, text, token, durationSeconds, HF_SPACE_BASE, false)
+                    runGenerationSession(HF_SPACE_BASE, false, imageBytes, text, token, durationSeconds)
                 } catch (backupError: Exception) {
-                    val message = backupError.message.orEmpty()
-                    if (message.contains("HTTP 401") || message.contains("HTTP 403")) throw backupError
+                    if (backupError.message.orEmpty().contains("HTTP 401") ||
+                        backupError.message.orEmpty().contains("HTTP 403")) throw backupError
                     runOnUiThread {
-                        status.text = "Основной сервер не ответил. Переключаюсь на Wan 2.2 Fast…"
+                        status.text = "Резервная Space не ответила. Переключаюсь на официальную Wan 2.2 Fast…"
                     }
-                    generateOnSpace(imageBytes, text, token, durationSeconds, HF_FAST_SPACE_BASE, true)
+                    try {
+                        runGenerationSession(HF_FAST_SPACE_BASE, true, imageBytes, text, token, durationSeconds)
+                    } catch (fastError: Exception) {
+                        throw Exception(
+                            "Не сработали оба сервера. Резервная Space: ${backupError.message ?: backupError}. " +
+                            "Официальная Wan 2.2 Fast: ${fastError.message ?: fastError}"
+                        )
+                    }
                 }
                 runOnUiThread {
                     generate.isEnabled = true
@@ -478,32 +484,33 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     val message = e.message ?: e.toString()
                     status.text = if (message.contains("HTTP 401") || message.contains("HTTP 403")) {
-                        "Hugging Face не принял токен. Проверь Read-токен и разрешение на доступ."
-                    } else "Не получилось на основном и резервном серверах: $message"
+                        "Hugging Face не принял токен. Создай Read-токен и вставь его заново."
+                    } else "Не получилось: $message"
                     generate.isEnabled = true
                 }
             }
         }
     }
 
-    private fun generateOnSpace(
+    private fun runGenerationSession(
+        baseUrl: String,
+        officialFast: Boolean,
         imageBytes: ByteArray,
         promptText: String,
         token: String,
-        durationSeconds: Double,
-        baseUrl: String,
-        officialFast: Boolean
+        durationSeconds: Double
     ): File {
         var lastReplicaError: Exception? = null
         for (attempt in 0..1) {
             try {
-                // A new server or replica requires a completely fresh Gradio session.
                 pinnedReplica = null
                 httpClient.connectionPool.evictAll()
                 runOnUiThread {
-                    status.text = if (officialFast) "Загружаю фото на резервный Wan 2.2 Fast…"
-                        else if (attempt == 0) "Загружаю фотографию в Hugging Face…"
-                        else "GPU-копия сменилась. Переподключаюсь…"
+                    status.text = when {
+                        officialFast -> "Загружаю фото на официальный сервер Wan 2.2 Fast…"
+                        attempt == 0 -> "Загружаю фотографию в Hugging Face…"
+                        else -> "GPU-копия сменилась. Переподключаюсь и повторяю…"
+                    }
                 }
                 val imagePath = uploadImage(imageBytes, token, baseUrl)
                 runOnUiThread { status.text = "Фото загружено. Отправляю задачу Wan 2.2…" }
@@ -618,7 +625,20 @@ class MainActivity : Activity() {
                 .put(42)
                 .put(true)
         } else {
-            // Backup Wan 2.2 Space: its 24-input API was verified by a live end-to-end test.
+            val data = if (officialFast) {
+            // Official Wan 2.2 Fast API: 9 inputs, validated in live integration test.
+            JSONArray()
+                .put(file)
+                .put(buildStableMotionPrompt(promptText))
+                .put(6)
+                .put(DEFAULT_NEGATIVE_PROMPT)
+                .put(3.5)
+                .put(1.0)
+                .put(1.0)
+                .put(42)
+                .put(true)
+        } else {
+            // Backup Space API: 24 inputs.
             JSONArray()
                 .put(file)
                 .put(JSONObject.NULL)
@@ -828,7 +848,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val HF_SPACE_BASE = "https://dream2589632147-dream-wan2-2-fp8da-aoti-preview-2.hf.space"
+        private const val HF_SPACE_BASE = "https://dream2589632147-dream-wan2-2-fp8da-aoti-preview-2.hf.space"\n        private const val HF_FAST_SPACE_BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
         private const val HF_FAST_SPACE_BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
         private const val DEFAULT_NEGATIVE_PROMPT =
             "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, " +
