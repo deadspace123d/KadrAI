@@ -31,25 +31,74 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = 0xFF0B0D16.toInt()
+        window.navigationBarColor = 0xFF0B0D16.toInt()
+
+        fun panel(color: Int, radius: Float = 22f, stroke: Int = 0): android.graphics.drawable.GradientDrawable =
+            android.graphics.drawable.GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = radius * resources.displayMetrics.density
+                if (stroke != 0) setStroke((1 * resources.displayMetrics.density).toInt(), stroke)
+            }
+        fun text(value: String, size: Float, color: Int, bold: Boolean = false) =
+            TextView(this).apply {
+                text = value
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                includeFontPadding = false
+            }
+        fun space(height: Int) = android.view.View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, (height * resources.displayMetrics.density).toInt())
+        }
+        fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+        val white = 0xFFF4F5FF.toInt()
+        val muted = 0xFF9DA3B8.toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(22, 24, 22, 20)
-            setBackgroundColor(0xFF11131C.toInt())
+            setPadding(dp(20), dp(18), dp(20), dp(28))
+            setBackgroundColor(0xFF0B0D16.toInt())
         }
-        fun heading(s: String, size: Float = 16f) = TextView(this).apply {
-            text = s
-            textSize = size
-            setTextColor(-1)
+
+        val brandRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(heading("KadrAI", 30f))
-        root.addView(heading("Превращай фотографии в видео"))
+        val brand = text("Kadr", 29f, white, true)
+        val ai = text("AI", 29f, 0xFF9C8CFF.toInt(), true)
+        brandRow.addView(brand)
+        brandRow.addView(ai)
+        val free = text("FREE", 10f, 0xFFB9AEFF.toInt(), true).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = panel(0xFF24203D.toInt(), 30f)
+        }
+        brandRow.addView(free, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(12) })
+        root.addView(brandRow)
+        root.addView(space(8))
+        root.addView(text("Оживи свои фотографии", 23f, white, true))
+        root.addView(space(5))
+        root.addView(text("Создавай короткие AI-видео из одного кадра", 14f, muted))
+
+        root.addView(space(22))
+        val previewCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = panel(0xFF171A28.toInt(), 24f, 0xFF292D42.toInt())
+        }
         preview = ImageView(this).apply {
-            setBackgroundColor(0xFF272B38.toInt())
+            setBackground(panel(0xFF24283A.toInt(), 18f))
             scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = "Предпросмотр выбранной фотографии"
         }
-        root.addView(preview, LinearLayout.LayoutParams(-1, 180).apply { topMargin = 18 })
-        root.addView(Button(this).apply {
-            text = "Выбрать фотографию"
+        previewCard.addView(preview, LinearLayout.LayoutParams(-1, dp(210)))
+        val choose = Button(this).apply {
+            text = "＋   Выбрать фотографию"
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(white)
+            background = panel(0xFF343052.toInt(), 16f)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             setOnClickListener {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     type = "image/*"
@@ -57,24 +106,64 @@ class MainActivity : Activity() {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 }, 10)
             }
-        })
-        root.addView(heading("Сценарий видео"))
-        prompt = EditText(this).apply {
-            hint = "Например: камера плавно приближается, волосы развеваются ветром…"
-            minLines = 3
-            gravity = Gravity.TOP
         }
-        root.addView(prompt)
+        previewCard.addView(choose, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(12) })
+        root.addView(previewCard)
+
+        root.addView(space(22))
+        root.addView(text("01  ·  ТВОЙ СЦЕНАРИЙ", 12f, 0xFFB9AEFF.toInt(), true))
+        root.addView(space(9))
+        prompt = EditText(this).apply {
+            hint = "Например: камера плавно приближается, волосы развеваются на ветру…"
+            setHintTextColor(0xFF777E95.toInt())
+            setTextColor(white)
+            textSize = 15f
+            minLines = 4
+            gravity = Gravity.TOP
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = panel(0xFF171A28.toInt(), 18f, 0xFF30344B.toInt())
+        }
+        root.addView(prompt, LinearLayout.LayoutParams(-1, -2))
+
+        root.addView(space(18))
         generate = Button(this).apply {
-            text = "Создать видео бесплатно"
+            text = "✦   Создать видео"
+            isAllCaps = false
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(0xFF111020.toInt())
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xFFB9A7FF.toInt(), 0xFF8F80F5.toInt())
+            ).apply { cornerRadius = dp(18).toFloat() }
             setOnClickListener { generateVideo() }
         }
-        root.addView(generate)
-        status = heading("Выбери фото и опиши, какое движение должно появиться.")
-        root.addView(status)
-        root.addView(heading("Wan 2.2 · публичная очередь Hugging Face", 13f))
-        root.addView(heading("Без платного API, карты и пополнения баланса. У бесплатного сервера есть очередь и лимиты.", 12f))
-        setContentView(ScrollView(this).apply { addView(root) })
+        root.addView(generate, LinearLayout.LayoutParams(-1, dp(58)))
+
+        root.addView(space(16))
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = panel(0xFF171A28.toInt(), 18f)
+        }
+        status = text("Выбери фото и опиши движение, которое хочешь увидеть.", 14f, white)
+        statusCard.addView(text("СТАТУС", 10f, muted, true))
+        statusCard.addView(space(7))
+        statusCard.addView(status)
+        root.addView(statusCard)
+
+        root.addView(space(18))
+        val note = text("WAN 2.2  ·  БЕСПЛАТНАЯ ГЕНЕРАЦИЯ\nБез платного API и пополнения баланса. Возможны очередь и временные ограничения бесплатного сервера.", 12f, muted)
+        note.gravity = Gravity.CENTER
+        note.setLineSpacing(dp(4).toFloat(), 1f)
+        root.addView(note)
+
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundColor(0xFF0B0D16.toInt())
+            addView(root)
+        })
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
