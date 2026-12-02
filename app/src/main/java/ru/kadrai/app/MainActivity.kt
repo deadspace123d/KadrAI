@@ -33,6 +33,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MultipartBody
 
 class MainActivity : Activity() {
+    private class ReplicaChangedException(message: String) : Exception(message)
     private val worker = Executors.newSingleThreadExecutor()
     // One persistent HTTP/2 pool keeps upload, queue, SSE and MP4 download on the same HF replica.
     private val httpClient = OkHttpClient.Builder()
@@ -304,18 +305,33 @@ class MainActivity : Activity() {
         val durationSeconds = doubleArrayOf(2.5, 3.5, 5.0)[durationSpinner.selectedItemPosition.coerceIn(0, 2)]
         worker.execute {
             try {
-                // One generation only: reducing the upload does not reduce Wan's server-side
-                // target resolution, and automatic retries waste the user's GPU quota.
-                httpClient.connectionPool.evictAll()
                 val imageBytes = imageAsJpegBytes(image, 832)
-                runOnUiThread { status.text = "Загружаю фотографию в Hugging Face…" }
-                val imagePath = uploadImage(imageBytes, token)
-                runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
-                val eventId = submitGeneration(imagePath, text, imageBytes.size, token, durationSeconds)
-                runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
-                val videoUrl = waitForVideo(eventId, token)
-                runOnUiThread { status.text = "Загружаю готовый MP4 с того же сервера…" }
-                val videoFile = downloadVideoToCache(videoUrl, token)
+                var completedVideo: File? = null
+                for (attempt in 0..1) {
+                    try {
+                        // A replica can be recycled or reassigned mid-session. Restart the
+                        // complete Gradio session once on a fresh HTTP connection if that happens.
+                        pinnedReplica = null
+                        httpClient.connectionPool.evictAll()
+                        runOnUiThread {
+                            status.text = if (attempt == 0) "Загружаю фотографию в Hugging Face…"
+                                else "Сервер сменил GPU-копию. Переподключаюсь и повторяю запуск…"
+                        }
+                        val imagePath = uploadImage(imageBytes, token)
+                        runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
+                        val eventId = submitGeneration(imagePath, text, imageBytes.size, token, durationSeconds)
+                        runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
+                        val videoUrl = waitForVideo(eventId, token)
+                        runOnUiThread { status.text = "Загружаю готовый MP4…" }
+                        completedVideo = downloadVideoToCache(videoUrl, token)
+                        break
+                    } catch (e: ReplicaChangedException) {
+                        if (attempt == 1) throw e
+                        pinnedReplica = null
+                        httpClient.connectionPool.evictAll()
+                    }
+                }
+                val videoFile = completedVideo ?: throw Exception("Не удалось восстановить соединение с GPU.")
                 runOnUiThread {
                     generate.isEnabled = true
                     status.text = "Видео готово! Можно посмотреть или сохранить MP4."
@@ -536,7 +552,7 @@ class MainActivity : Activity() {
         val replica = response.header("x-proxied-replica") ?: return
         val previous = pinnedReplica
         if (previous != null && previous != replica) {
-            throw Exception("Hugging Face переключил GPU-копию ($previous → $replica). Задача остановлена, чтобы не потерять фото или видео. Попробуй ещё раз.")
+            throw ReplicaChangedException("Hugging Face снова переключил GPU-копию ($previous → $replica). Не удалось восстановить сессию после повторного подключения.")
         }
         pinnedReplica = replica
     }
