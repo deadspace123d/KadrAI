@@ -685,7 +685,7 @@ class MainActivity : Activity() {
     private fun waitForVideo(eventId: String, token: String, baseUrl: String): String {
         val request = Request.Builder()
             .url("$baseUrl/gradio_api/call/generate_video/$eventId")
-            .header("User-Agent", "KadrAI-Android/1.13")
+            .header("User-Agent", "KadrAI-Android/1.14")
             .header("Authorization", "Bearer $token")
             .header("Accept", "text/event-stream")
             .get()
@@ -776,6 +776,12 @@ class MainActivity : Activity() {
     }
 
     private fun extractVideoUrl(value: Any?, baseUrl: String): String? {
+        if (value is JSONArray) {
+            for (index in 0 until value.length()) {
+                val found = extractVideoUrl(value.opt(index), baseUrl)
+                if (found != null) return found
+            }
+        }
         if (value is JSONObject) {
             // Gradio 6 VideoData: { video: { path, url, ... }, subtitles: null }
             for (key in listOf("video", "path", "url", "value")) {
@@ -848,7 +854,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val HF_SPACE_BASE = "https://dream2589632147-dream-wan2-2-fp8da-aoti-preview-2.hf.space"\n        private const val HF_FAST_SPACE_BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
-        private const val HF_FAST_SPACE_BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
         private const val DEFAULT_NEGATIVE_PROMPT =
             "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, " +
             "最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, " +
