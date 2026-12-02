@@ -164,7 +164,7 @@ class MainActivity : Activity() {
             setHintTextColor(0xFF777E95.toInt())
             setTextColor(white)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = panel(0xFF171A28.toInt(), 16f, 0xFF30344B.toInt())
