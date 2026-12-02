@@ -1,4 +1,4 @@
-name: Wan 2.2 pinned HTTP/2 live test
+name: Wan 2.2 backup Space live test
 on:
   push:
     paths:
@@ -7,18 +7,18 @@ on:
 permissions:
   contents: read
 jobs:
-  pinned-generation:
+  backup-generation:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Install test dependencies
         run: python -m pip install --quiet "httpx[http2]" pillow
-      - name: Generate using one persistent HTTP/2 connection
+      - name: Test backup Wan 2.2 Space over one HTTP/2 session
         env:
-          HF_SPACE_BASE: https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space
+          HF_SPACE_BASE: https://dream2589632147-dream-wan2-2-fp8da-aoti-preview-2.hf.space
         run: |
           python - <<'PY'
-          import json, os, random, time
+          import json, os
           from io import BytesIO
           from PIL import Image, ImageDraw
           import httpx
@@ -34,9 +34,9 @@ jobs:
           image.save(buf, format="JPEG", quality=88)
           image_bytes = buf.getvalue()
 
-          headers = {"User-Agent": "KadrAI-Android/1.2"}
+          headers = {"User-Agent": "KadrAI-Android/1.3"}
           limits = httpx.Limits(max_connections=1, max_keepalive_connections=1, keepalive_expiry=600)
-          timeout = httpx.Timeout(1100, connect=30, read=1100, write=120)
+          timeout = httpx.Timeout(1600, connect=30, read=1600, write=120)
           with httpx.Client(http2=True, limits=limits, timeout=timeout, follow_redirects=True, headers=headers) as client:
               def note(label, response):
                   replica = response.headers.get("x-proxied-replica", "not-exposed")
@@ -60,12 +60,14 @@ jobs:
                   "mime_type": "image/jpeg",
                   "meta": {"_type": "gradio.FileData"}
               }
-              negative = ("色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, "
-                          "最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, "
-                          "画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, "
-                          "杂乱的背景, 三条腿, 背景人很多, 倒着走")
-              data = [file_data, None, "A gentle cinematic camera push-in, subtle movement in the clouds", 6,
-                      negative, 3.5, 1.0, 1.0, 42, True, 6, "UniPCMultistep", 3.0, 16, False, True]
+              data = [
+                  file_data, None, "Single Image",
+                  "A gentle cinematic camera push-in, subtle movement in the clouds",
+                  "Cinematic", "Slow Push In", "Medium",
+                  True, True, "Auto (keep source ratio)",
+                  3.5, 16, "Balanced", 6, "",
+                  7, 42, True, 1.0, 1.0, "UniPCMultistep", 3.0, True, True
+              ]
               accepted = client.post(base + "/gradio_api/call/generate_video", json={"data": data})
               rep_submit = note("SUBMIT", accepted)
               accepted.raise_for_status()
@@ -81,9 +83,9 @@ jobs:
                   for line in stream.iter_lines():
                       if not line:
                           raw = "\n".join(lines)
-                          print("SSE EVENT:", event, raw[:2000], flush=True)
+                          print("SSE EVENT:", event, raw[:3000], flush=True)
                           if event == "error":
-                              raise RuntimeError("Wan returned SSE error: " + repr(raw))
+                              raise RuntimeError("Backup Wan returned SSE error: " + repr(raw))
                           if event == "complete":
                               result = json.loads(raw)
                               break
@@ -116,10 +118,9 @@ jobs:
               video.raise_for_status()
               if len(video.content) < 10000:
                   raise RuntimeError(f"MP4 too small: {len(video.content)} bytes")
-
               replicas = [rep_upload, rep_submit, rep_sse, rep_video]
               visible = [r for r in replicas if r != "not-exposed"]
               if visible and len(set(visible)) != 1:
                   raise RuntimeError("Replica changed within pinned session: " + repr(replicas))
-              print(f"PASS: one HTTP/2 session generated and downloaded MP4 ({len(video.content)} bytes); replicas={replicas}")
+              print(f"PASS: backup Space generated and downloaded MP4 ({len(video.content)} bytes); replicas={replicas}")
           PY
