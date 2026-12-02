@@ -3,6 +3,10 @@ package ru.kadrai.app
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
+import android.content.SharedPreferences
+import android.text.InputType
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -46,9 +50,18 @@ class MainActivity : Activity() {
     private lateinit var prompt: EditText
     private lateinit var status: TextView
     private lateinit var generate: Button
+    private lateinit var hfTokenInput: EditText
+    private lateinit var securePrefs: SharedPreferences
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        securePrefs = EncryptedSharedPreferences.create(
+            this,
+            "kadrai_secure",
+            MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
         window.statusBarColor = 0xFF0B0D16.toInt()
         window.navigationBarColor = 0xFF0B0D16.toInt()
 
@@ -144,6 +157,29 @@ class MainActivity : Activity() {
         root.addView(prompt, LinearLayout.LayoutParams(-1, -2))
 
         root.addView(space(18))
+        root.addView(text("02  ·  БЕСПЛАТНЫЙ ДОСТУП", 12f, 0xFFB9AEFF.toInt(), true))
+        root.addView(space(9))
+        hfTokenInput = EditText(this).apply {
+            hint = "Токен Hugging Face (hf_...)"
+            setHintTextColor(0xFF777E95.toInt())
+            setTextColor(white)
+            textSize = 14f
+            singleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = panel(0xFF171A28.toInt(), 16f, 0xFF30344B.toInt())
+            setText(securePrefs.getString("hf_token", "").orEmpty())
+        }
+        root.addView(hfTokenInput, LinearLayout.LayoutParams(-1, dp(54)))
+        val tokenHelp = text("Получить бесплатный токен Read  ↗", 12f, 0xFFB9AEFF.toInt()).apply {
+            setPadding(0, dp(9), 0, 0)
+            setOnClickListener {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://huggingface.co/settings/tokens")))
+            }
+        }
+        root.addView(tokenHelp)
+
+        root.addView(space(18))
         generate = Button(this).apply {
             text = "✦   Создать видео"
             isAllCaps = false
@@ -171,7 +207,7 @@ class MainActivity : Activity() {
         root.addView(statusCard)
 
         root.addView(space(18))
-        val note = text("WAN 2.2  ·  БЕСПЛАТНАЯ ГЕНЕРАЦИЯ\nБез платного API и пополнения баланса. Возможны очередь и временные ограничения бесплатного сервера.", 12f, muted)
+        val note = text("WAN 2.2  ·  БЕСПЛАТНАЯ ГЕНЕРАЦИЯ\nНужен бесплатный токен Hugging Face с доступом Read. Без платного API; дневная квота зависит от Hugging Face.", 12f, muted)
         note.gravity = Gravity.CENTER
         note.setLineSpacing(dp(4).toFloat(), 1f)
         root.addView(note)
@@ -200,44 +236,30 @@ class MainActivity : Activity() {
         val image = photo ?: run { status.text = "Сначала выбери фотографию."; return }
         val text = prompt.text.toString().trim()
         if (text.isEmpty()) { status.text = "Напиши сценарий видео."; return }
+        val token = hfTokenInput.text.toString().trim()
+        if (!token.startsWith("hf_")) {
+            status.text = "Вставь бесплатный Hugging Face Read-токен. Это не платный API-ключ."
+            return
+        }
+        securePrefs.edit().putString("hf_token", token).apply()
 
         pinnedReplica = null
         generate.isEnabled = false
         status.text = "Подготавливаю фотографию…"
         worker.execute {
             try {
-                val limits = listOf(512, 384, 256)
-                var completedVideo: File? = null
-                var lastError: Exception? = null
-                for ((attempt, maxSide) in limits.withIndex()) {
-                    try {
-                        // Each retry starts a fresh Gradio session: upload the photo again,
-                        // use a smaller VAE-friendly frame size, and pin the new connection.
-                        pinnedReplica = null
-                        httpClient.connectionPool.evictAll()
-                        val imageBytes = imageAsJpegBytes(image, maxSide)
-                        runOnUiThread {
-                            status.text = if (attempt == 0) "Загружаю фотографию в Hugging Face…"
-                                else "Повторная попытка: уменьшаю фото до $maxSide px…"
-                        }
-                        val imagePath = uploadImage(imageBytes)
-                        runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
-                        val eventId = submitGeneration(imagePath, text, imageBytes.size)
-                        runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
-                        val videoUrl = waitForVideo(eventId)
-                        runOnUiThread { status.text = "Загружаю готовый MP4 с того же сервера…" }
-                        completedVideo = downloadVideoToCache(videoUrl)
-                        break
-                    } catch (e: Exception) {
-                        lastError = e
-                        val retryable = e.message?.contains("Сервер вернул пустую ошибку.") == true ||
-                            e.message?.contains("Wan 2.2 отклонил задачу") == true ||
-                            e.message?.contains("SSE-соединение закрылось") == true
-                        if (!retryable || attempt == limits.lastIndex) throw e
-                    }
-                }
-                val videoFile = completedVideo ?: throw (lastError
-                    ?: Exception("Не удалось получить видео после нескольких попыток."))
+                // One generation only: reducing the upload does not reduce Wan's server-side
+                // target resolution, and automatic retries waste the user's GPU quota.
+                httpClient.connectionPool.evictAll()
+                val imageBytes = imageAsJpegBytes(image, 512)
+                runOnUiThread { status.text = "Загружаю фотографию в Hugging Face…" }
+                val imagePath = uploadImage(imageBytes, token)
+                runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
+                val eventId = submitGeneration(imagePath, text, imageBytes.size, token)
+                runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
+                val videoUrl = waitForVideo(eventId, token)
+                runOnUiThread { status.text = "Загружаю готовый MP4 с того же сервера…" }
+                val videoFile = downloadVideoToCache(videoUrl, token)
                 runOnUiThread {
                     generate.isEnabled = true
                     status.text = "Видео готово! Можно посмотреть или сохранить MP4."
@@ -245,7 +267,10 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    status.text = "Не получилось: " + (e.message ?: e.toString())
+                    val message = e.message ?: e.toString()
+                    status.text = if (message.contains("HTTP 401") || message.contains("HTTP 403")) {
+                        "Hugging Face не принял токен. Создай Read-токен и вставь его заново."
+                    } else "Не получилось: $message"
                     generate.isEnabled = true
                 }
             }
@@ -300,7 +325,7 @@ class MainActivity : Activity() {
 
     // All four stages use the same OkHttpClient and persistent HTTP/2 connection.
     // HF Spaces can route separate TCP connections to different replicas; that breaks Gradio sessions.
-    private fun uploadImage(imageBytes: ByteArray): String {
+    private fun uploadImage(imageBytes: ByteArray, token: String): String {
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("files", "kadrai.jpg",
@@ -308,7 +333,8 @@ class MainActivity : Activity() {
             .build()
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/upload")
-            .header("User-Agent", "KadrAI-Android/1.4")
+            .header("User-Agent", "KadrAI-Android/1.5")
+            .header("Authorization", "Bearer $token")
             .post(body)
             .build()
         httpClient.newCall(request).execute().use { response ->
@@ -322,7 +348,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int): String {
+    private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int, token: String): String {
         val file = JSONObject()
             .put("path", imagePath)
             .put("url", "${HF_SPACE_BASE}/gradio_api/file=$imagePath")
@@ -336,9 +362,9 @@ class MainActivity : Activity() {
         val data = JSONArray()
             .put(file)                       // image
             .put(promptText)                 // prompt
-            .put(6)                          // steps
+            .put(4)                          // steps
             .put(DEFAULT_NEGATIVE_PROMPT)    // negative_prompt
-            .put(3.5)                        // duration_seconds
+            .put(2.5)                        // duration_seconds
             .put(1.0)                        // guidance_scale
             .put(1.0)                        // guidance_scale_2
             .put(42)                         // seed
@@ -346,7 +372,8 @@ class MainActivity : Activity() {
 
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/call/generate_video")
-            .header("User-Agent", "KadrAI-Android/1.4")
+            .header("User-Agent", "KadrAI-Android/1.5")
+            .header("Authorization", "Bearer $token")
             .post(JSONObject().put("data", data).toString()
                 .toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
@@ -360,10 +387,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun waitForVideo(eventId: String): String {
+    private fun waitForVideo(eventId: String, token: String): String {
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/call/generate_video/$eventId")
-            .header("User-Agent", "KadrAI-Android/1.4")
+            .header("User-Agent", "KadrAI-Android/1.5")
+            .header("Authorization", "Bearer $token")
             .header("Accept", "text/event-stream")
             .get()
             .build()
@@ -396,7 +424,7 @@ class MainActivity : Activity() {
                             "error" -> {
                                 val parsed = try { JSONTokener(raw).nextValue() } catch (_: Exception) { raw }
                                 val message = when (parsed) {
-                                    null, JSONObject.NULL -> "Сервер вернул пустую ошибку."
+                                    null, JSONObject.NULL -> "ZeroGPU завершил генерацию с пустой ошибкой. Возможно, временно закончилась бесплатная GPU-квота или сервер перегружен."
                                     is JSONObject -> parsed.optString("message").takeIf { v -> v.isNotBlank() && v != "null" }
                                         ?: parsed.optString("error").takeIf { v -> v.isNotBlank() && v != "null" }
                                         ?: "Wan 2.2 отклонил задачу без подробностей."
@@ -421,10 +449,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun downloadVideoToCache(videoUrl: String): File {
+    private fun downloadVideoToCache(videoUrl: String, token: String): File {
         val request = Request.Builder()
             .url(videoUrl)
-            .header("User-Agent", "KadrAI-Android/1.4")
+            .header("User-Agent", "KadrAI-Android/1.5")
+            .header("Authorization", "Bearer $token")
             .get()
             .build()
         httpClient.newCall(request).execute().use { response ->
