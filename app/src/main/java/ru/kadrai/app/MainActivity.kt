@@ -588,7 +588,7 @@ class MainActivity : Activity() {
             .build()
         val request = Request.Builder()
             .url("$baseUrl/gradio_api/upload")
-            .header("User-Agent", "KadrAI-Android/1.13")
+            .header("User-Agent", "KadrAI-Android/1.14")
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
@@ -603,7 +603,15 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int, token: String, durationSeconds: Double, baseUrl: String, officialFast: Boolean): String {
+    private fun submitGeneration(
+        imagePath: String,
+        promptText: String,
+        imageSize: Int,
+        token: String,
+        durationSeconds: Double,
+        baseUrl: String,
+        officialFast: Boolean
+    ): String {
         val file = JSONObject()
             .put("path", imagePath)
             .put("url", "$baseUrl/gradio_api/file=$imagePath")
@@ -614,19 +622,6 @@ class MainActivity : Activity() {
 
         val data = if (officialFast) {
             // Official Wan 2.2 Fast Space: 9 inputs, validated by live end-to-end test.
-            JSONArray()
-                .put(file)
-                .put(buildStableMotionPrompt(promptText))
-                .put(6)
-                .put(DEFAULT_NEGATIVE_PROMPT)
-                .put(3.5)
-                .put(1.0)
-                .put(1.0)
-                .put(42)
-                .put(true)
-        } else {
-            val data = if (officialFast) {
-            // Official Wan 2.2 Fast API: 9 inputs, validated in live integration test.
             JSONArray()
                 .put(file)
                 .put(buildStableMotionPrompt(promptText))
@@ -675,10 +670,14 @@ class MainActivity : Activity() {
             .build()
         httpClient.newCall(request).execute().use { response ->
             verifyReplica(response)
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw Exception("Не удалось отправить задачу (HTTP ${response.code}): $text")
-            val eventId = JSONObject(text).optString("event_id")
-            if (eventId.isBlank() || eventId == "null") throw Exception("Сервер не вернул номер задачи: $text")
+            val responseText = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw Exception("Не удалось отправить задачу (HTTP ${response.code}): $responseText")
+            }
+            val eventId = JSONObject(responseText).optString("event_id")
+            if (eventId.isBlank() || eventId == "null") {
+                throw Exception("Сервер не вернул номер задачи: $responseText")
+            }
             return eventId
         }
     }
