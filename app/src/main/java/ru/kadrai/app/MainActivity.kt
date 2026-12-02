@@ -41,6 +41,7 @@ class MainActivity : Activity() {
         .retryOnConnectionFailure(false)
         .build()
     private var photo: Uri? = null
+    private var pinnedReplica: String? = null
     private lateinit var preview: ImageView
     private lateinit var prompt: EditText
     private lateinit var status: TextView
@@ -200,6 +201,7 @@ class MainActivity : Activity() {
         val text = prompt.text.toString().trim()
         if (text.isEmpty()) { status.text = "Напиши сценарий видео."; return }
 
+        pinnedReplica = null
         generate.isEnabled = false
         status.text = "Подготавливаю фотографию…"
         worker.execute {
@@ -279,6 +281,7 @@ class MainActivity : Activity() {
             .post(body)
             .build()
         httpClient.newCall(request).execute().use { response ->
+            verifyReplica(response)
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw Exception("Ошибка загрузки фото (HTTP ${response.code}): $text")
             val paths = JSONArray(text)
@@ -331,6 +334,7 @@ class MainActivity : Activity() {
                 .toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         httpClient.newCall(request).execute().use { response ->
+            verifyReplica(response)
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw Exception("Не удалось отправить задачу (HTTP ${response.code}): $text")
             val eventId = JSONObject(text).optString("event_id")
@@ -351,6 +355,7 @@ class MainActivity : Activity() {
                 throw Exception("Не удалось получить результат (HTTP ${response.code}): " +
                     response.body?.string().orEmpty())
             }
+            verifyReplica(response)
             val replica = response.header("x-proxied-replica") ?: "не указан"
             runOnUiThread { status.text = "Соединение с GPU-копией $"+ "replica. Ожидаю видео…" }
             var eventName = "message"
@@ -406,6 +411,7 @@ class MainActivity : Activity() {
             .get()
             .build()
         httpClient.newCall(request).execute().use { response ->
+            verifyReplica(response)
             if (!response.isSuccessful) throw Exception("Не удалось скачать MP4 с GPU-копии (HTTP ${response.code}).")
             val body = response.body ?: throw Exception("Сервер вернул пустой MP4.")
             if (body.contentLength() in 1L..9_999L) throw Exception("Сервер вернул слишком маленький MP4.")
@@ -417,6 +423,15 @@ class MainActivity : Activity() {
             }
             return file
         }
+    }
+
+    private fun verifyReplica(response: okhttp3.Response) {
+        val replica = response.header("x-proxied-replica") ?: return
+        val previous = pinnedReplica
+        if (previous != null && previous != replica) {
+            throw Exception("Hugging Face переключил GPU-копию ($previous → $replica). Задача остановлена, чтобы не потерять фото или видео. Попробуй ещё раз.")
+        }
+        pinnedReplica = replica
     }
 
     private fun extractVideoUrl(value: Any?): String? {
