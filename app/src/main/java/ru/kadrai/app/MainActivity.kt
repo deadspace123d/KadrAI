@@ -79,6 +79,8 @@ class MainActivity : Activity() {
         val base = endpoint.text.toString().trim().trimEnd('/')
         if (text.isEmpty()) { status.text = "Напиши сценарий видео."; return }
         if (!base.startsWith("https://")) { status.text = "Укажи HTTPS API endpoint."; return }
+        val secret = token.text.toString().trim()
+        val mimeType = contentResolver.getType(image) ?: "image/jpeg"
         generate.isEnabled = false
         status.text = "Отправляю запрос…"
         worker.execute {
@@ -88,7 +90,6 @@ class MainActivity : Activity() {
                 conn.requestMethod = "POST"; conn.doOutput = true
                 conn.connectTimeout = 30000; conn.readTimeout = 120000
                 conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-                val secret = token.text.toString().trim()
                 if (secret.isNotEmpty()) conn.setRequestProperty("Authorization", if (secret.startsWith("Bearer ")) secret else "Bearer $secret")
                 DataOutputStream(conn.outputStream).use { out ->
                     out.writeBytes("--$boundary\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n$text\r\n")
