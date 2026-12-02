@@ -2,6 +2,7 @@ package ru.kadrai.app
 
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -9,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
@@ -16,13 +18,30 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MultipartBody
 
 class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
+    // One persistent HTTP/2 pool keeps upload, queue, SSE and MP4 download on the same HF replica.
+    private val httpClient = OkHttpClient.Builder()
+        .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(1, 10, TimeUnit.MINUTES))
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.MINUTES)
+        .writeTimeout(2, TimeUnit.MINUTES)
+        .callTimeout(22, TimeUnit.MINUTES)
+        .retryOnConnectionFailure(false)
+        .build()
     private var photo: Uri? = null
     private lateinit var preview: ImageView
     private lateinit var prompt: EditText
@@ -194,10 +213,12 @@ class MainActivity : Activity() {
                 val eventId = submitGeneration(imagePath, text, imageBytes.size)
                 runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
                 val videoUrl = waitForVideo(eventId)
+                runOnUiThread { status.text = "Загружаю готовый MP4 с того же сервера…" }
+                val videoFile = downloadVideoToCache(videoUrl)
                 runOnUiThread {
                     generate.isEnabled = true
                     status.text = "Видео готово! Можно посмотреть или сохранить MP4."
-                    showVideo(videoUrl)
+                    showVideo(videoFile)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -246,145 +267,117 @@ class MainActivity : Activity() {
         return bytes.toByteArray()
     }
 
-    // Upload directly to the public Gradio Space. Android does not have browser CORS restrictions.
+    // All four stages use the same OkHttpClient and persistent HTTP/2 connection.
+    // HF Spaces can route separate TCP connections to different replicas; that breaks Gradio sessions.
     private fun uploadImage(imageBytes: ByteArray): String {
-        val boundary = "----KadrAI" + System.currentTimeMillis()
-        val connection = openConnection("$HF_SPACE_BASE/gradio_api/upload")
-        try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 30_000
-            connection.readTimeout = 60_000
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            DataOutputStream(connection.outputStream).use { out ->
-                out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"files\"; filename=\"kadrai.jpg\"\r\n")
-                out.writeBytes("Content-Type: image/jpeg\r\n\r\n")
-                out.write(imageBytes)
-                out.writeBytes("\r\n--$boundary--\r\n")
-                out.flush()
-            }
-            val code = connection.responseCode
-            val body = readBody(connection, code)
-            if (code !in 200..299) throw Exception("Ошибка загрузки фото (HTTP $code): $body")
-            val paths = JSONArray(body)
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("files", "kadrai.jpg",
+                imageBytes.toRequestBody("image/jpeg".toMediaType()))
+            .build()
+        val request = Request.Builder()
+            .url("$"+"{HF_SPACE_BASE}/gradio_api/upload")
+            .header("User-Agent", "KadrAI-Android/1.2")
+            .post(body)
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw Exception("Ошибка загрузки фото (HTTP $"+"{response.code}): $"+"text")
+            val paths = JSONArray(text)
             val path = paths.optString(0)
             if (path.isBlank() || path == "null") throw Exception("Сервер не вернул путь загруженного фото.")
             return path
-        } finally {
-            connection.disconnect()
         }
     }
 
     private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int): String {
         val file = JSONObject()
             .put("path", imagePath)
-            .put("url", "$HF_SPACE_BASE/gradio_api/file=$imagePath")
+            .put("url", "$"+"{HF_SPACE_BASE}/gradio_api/file=$"+"imagePath")
             .put("orig_name", "kadrai.jpg")
             .put("size", imageSize)
             .put("mime_type", "image/jpeg")
             .put("meta", JSONObject().put("_type", "gradio.FileData"))
 
-        // Input order is taken from the Space's public app.py generate_video UI.
         val data = JSONArray()
             .put(file)
-            .put(JSONObject.NULL) // optional last keyframe
+            .put(JSONObject.NULL)
             .put(promptText)
-            .put(6) // inference steps
+            .put(6)
             .put(DEFAULT_NEGATIVE_PROMPT)
-            .put(3.5) // seconds
-            .put(1.0) // guidance scale
-            .put(1.0) // guidance scale 2
-            .put(42) // seed
-            .put(true) // randomize seed
-            .put(6) // output quality
+            .put(3.5)
+            .put(1.0)
+            .put(1.0)
+            .put(42)
+            .put(true)
+            .put(6)
             .put("UniPCMultistep")
-            .put(3.0) // flow shift
-            .put(16) // native 16 fps, no interpolation
-            .put(false) // safe mode
-            .put(true) // return video component
+            .put(3.0)
+            .put(16)
+            .put(false)
+            .put(true)
 
-        val connection = openConnection("$HF_SPACE_BASE/gradio_api/call/generate_video")
-        try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 30_000
-            connection.readTimeout = 60_000
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setRequestProperty("Accept", "application/json")
-            connection.outputStream.use {
-                it.write(JSONObject().put("data", data).toString().toByteArray(Charsets.UTF_8))
-            }
-            val code = connection.responseCode
-            val body = readBody(connection, code)
-            if (code !in 200..299) throw Exception("Не удалось отправить задачу (HTTP $code): $body")
-            val eventId = JSONObject(body).optString("event_id")
-            if (eventId.isBlank() || eventId == "null") {
-                throw Exception("Сервер не вернул номер задачи: $body")
-            }
+        val request = Request.Builder()
+            .url("$"+"{HF_SPACE_BASE}/gradio_api/call/generate_video")
+            .header("User-Agent", "KadrAI-Android/1.2")
+            .post(JSONObject().put("data", data).toString()
+                .toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw Exception("Не удалось отправить задачу (HTTP $"+"{response.code}): $"+"text")
+            val eventId = JSONObject(text).optString("event_id")
+            if (eventId.isBlank() || eventId == "null") throw Exception("Сервер не вернул номер задачи: $"+"text")
             return eventId
-        } finally {
-            connection.disconnect()
         }
     }
 
     private fun waitForVideo(eventId: String): String {
-        val connection = openConnection("$HF_SPACE_BASE/gradio_api/call/generate_video/$eventId")
-        try {
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 30_000
-            connection.readTimeout = 20 * 60_000
-            connection.setRequestProperty("Accept", "text/event-stream")
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                throw Exception("Не удалось получить результат (HTTP $code): " + readBody(connection, code))
+        val request = Request.Builder()
+            .url("$"+"{HF_SPACE_BASE}/gradio_api/call/generate_video/$"+"eventId")
+            .header("User-Agent", "KadrAI-Android/1.2")
+            .header("Accept", "text/event-stream")
+            .get()
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw Exception("Не удалось получить результат (HTTP $"+"{response.code}): " +
+                    response.body?.string().orEmpty())
             }
-
+            val replica = response.header("x-proxied-replica") ?: "не указан"
+            runOnUiThread { status.text = "Соединение с GPU-копией $"+ "replica. Ожидаю видео…" }
             var eventName = "message"
             val dataLines = mutableListOf<String>()
             val eventTrace = mutableListOf<String>()
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+            val reader = response.body?.charStream()?.buffered()
+                ?: throw Exception("Сервер открыл пустой SSE-поток.")
+            reader.use {
                 while (true) {
-                    val line = reader.readLine() ?: break
+                    val line = it.readLine() ?: break
                     if (line.isEmpty()) {
-                        val raw = dataLines.joinToString("\n")
+                        val raw = dataLines.joinToString("\\n")
                         eventTrace.add("event=" + eventName + " data=" + raw.take(1200))
                         if (eventTrace.size > 12) eventTrace.removeAt(0)
                         when (eventName) {
                             "complete" -> {
                                 val payload = JSONArray(raw)
-                                // Gradio Video may wrap its file in {video: FileData, subtitles: ...};
-                                // the second output is a plain File component and is a reliable fallback.
-                                val url = extractVideoUrl(payload.opt(0))
-                                    ?: extractVideoUrl(payload.opt(1))
-                                return url ?: throw Exception("Генерация завершилась, но сервер не вернул ссылку на MP4. Ответ: $raw")
+                                val url = extractVideoUrl(payload.opt(0)) ?: extractVideoUrl(payload.opt(1))
+                                return url ?: throw Exception("Генерация завершилась без ссылки на MP4. Ответ: $"+"raw")
                             }
                             "error" -> {
-                                val parsed = try {
-                                    JSONTokener(raw).nextValue()
-                                } catch (_: Exception) {
-                                    raw
-                                }
+                                val parsed = try { JSONTokener(raw).nextValue() } catch (_: Exception) { raw }
                                 val message = when (parsed) {
                                     null, JSONObject.NULL -> "Сервер вернул пустую ошибку."
-                                    is JSONObject -> parsed.optString("message")
-                                        .takeIf { it.isNotBlank() && it != "null" }
-                                        ?: parsed.optString("error")
-                                            .takeIf { it.isNotBlank() && it != "null" }
-                                        ?: "Сервер Wan 2.2 отклонил задачу без подробностей. Попробуй повторить позже."
-                                    is String -> parsed.takeIf { it.isNotBlank() && it != "null" }
-                                        ?: "Сервер Wan 2.2 вернул пустую ошибку. Попробуй повторить позже."
-                                    else -> parsed.toString().takeIf { it.isNotBlank() && it != "null" }
-                                        ?: "Сервер Wan 2.2 вернул пустую ошибку. Попробуй повторить позже."
+                                    is JSONObject -> parsed.optString("message").takeIf { v -> v.isNotBlank() && v != "null" }
+                                        ?: parsed.optString("error").takeIf { v -> v.isNotBlank() && v != "null" }
+                                        ?: "Wan 2.2 отклонил задачу без подробностей."
+                                    is String -> parsed.takeIf { v -> v.isNotBlank() && v != "null" } ?: "Пустая ошибка Wan 2.2."
+                                    else -> parsed.toString()
                                 }
-                                throw Exception(message + "\nДиагностика SSE: " + eventTrace.joinToString(" | "))
+                                throw Exception(message + "\\nДиагностика SSE: replica=$"+"replica; " + eventTrace.joinToString(" | "))
                             }
-                            "generating" -> runOnUiThread {
-                                status.text = "Wan 2.2 генерирует видео. Это может занять несколько минут…"
-                            }
-                            "estimation" -> runOnUiThread {
-                                status.text = "Ожидаю GPU в бесплатной очереди Hugging Face…"
-                            }
+                            "generating" -> runOnUiThread { status.text = "Wan 2.2 генерирует видео…" }
+                            "estimation" -> runOnUiThread { status.text = "Ожидаю GPU в бесплатной очереди…" }
                         }
                         eventName = "message"
                         dataLines.clear()
@@ -395,9 +388,27 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            throw Exception("Соединение завершилось до получения видео. Возможно, очередь перегружена — попробуй ещё раз.")
-        } finally {
-            connection.disconnect()
+            throw Exception("SSE-соединение закрылось до получения видео. GPU-копия: $"+"replica")
+        }
+    }
+
+    private fun downloadVideoToCache(videoUrl: String): File {
+        val request = Request.Builder()
+            .url(videoUrl)
+            .header("User-Agent", "KadrAI-Android/1.2")
+            .get()
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw Exception("Не удалось скачать MP4 с GPU-копии (HTTP $"+"{response.code}).")
+            val body = response.body ?: throw Exception("Сервер вернул пустой MP4.")
+            if (body.contentLength() in 1..9_999) throw Exception("Сервер вернул слишком маленький MP4.")
+            val file = File(cacheDir, "kadrai_video_$"+"{System.currentTimeMillis()}.mp4")
+            body.byteStream().use { input -> FileOutputStream(file).use { output -> input.copyTo(output) } }
+            if (file.length() < 10_000) {
+                file.delete()
+                throw Exception("Скачанный MP4 повреждён или пуст.")
+            }
+            return file
         }
     }
 
@@ -419,43 +430,51 @@ class MainActivity : Activity() {
         return null
     }
 
-    private fun showVideo(videoUrl: String) {
+    private fun showVideo(videoFile: File) {
         val density = resources.displayMetrics.density
         val video = VideoView(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 (230 * density).toInt()
             )
-            setVideoURI(Uri.parse(videoUrl))
+            setVideoURI(Uri.fromFile(videoFile))
             setMediaController(MediaController(this@MainActivity).also { it.setAnchorView(this) })
             setOnPreparedListener { it.isLooping = true; start() }
         }
         android.app.AlertDialog.Builder(this)
             .setTitle("Ваше видео")
             .setView(video)
-            .setNeutralButton("Сохранить MP4") { _, _ -> downloadVideo(videoUrl) }
+            .setNeutralButton("Сохранить MP4") { _, _ -> saveVideoToDownloads(videoFile) }
             .setPositiveButton("Закрыть", null)
             .show()
     }
 
-    private fun downloadVideo(videoUrl: String) {
+    private fun saveVideoToDownloads(source: File) {
         try {
-            val request = DownloadManager.Request(Uri.parse(videoUrl))
-                .setTitle("KadrAI — готовое видео")
-                .setDescription("Сохранение MP4 в папку Загрузки")
-                .setMimeType("video/mp4")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS,
-                    "KadrAI_" + System.currentTimeMillis() + ".mp4"
-                )
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(true)
-            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            manager.enqueue(request)
-            Toast.makeText(this, "Скачивание MP4 началось. Проверь папку «Загрузки».", Toast.LENGTH_LONG).show()
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, "KadrAI_" + System.currentTimeMillis() + ".mp4")
+                    put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw Exception("Не удалось создать файл в Загрузках.")
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    FileInputStream(source).use { input -> input.copyTo(output) }
+                } ?: throw Exception("Не удалось записать MP4.")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+            } else {
+                val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: throw Exception("Папка загрузок недоступна.")
+                val target = File(dir, "KadrAI_" + System.currentTimeMillis() + ".mp4")
+                FileInputStream(source).use { input -> FileOutputStream(target).use { input.copyTo(it) } }
+            }
+            Toast.makeText(this, "MP4 сохранён в Загрузки.", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "Не удалось скачать видео: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Не удалось сохранить MP4: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
         }
     }
 
