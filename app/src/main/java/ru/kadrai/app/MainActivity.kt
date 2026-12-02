@@ -307,7 +307,7 @@ class MainActivity : Activity() {
                 // One generation only: reducing the upload does not reduce Wan's server-side
                 // target resolution, and automatic retries waste the user's GPU quota.
                 httpClient.connectionPool.evictAll()
-                val imageBytes = imageAsJpegBytes(image, 512)
+                val imageBytes = imageAsJpegBytes(image, 832)
                 runOnUiThread { status.text = "Загружаю фотографию в Hugging Face…" }
                 val imagePath = uploadImage(imageBytes, token)
                 runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
@@ -331,6 +331,11 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun buildStableMotionPrompt(userPrompt: String): String {
+        val stability = "Preserve the exact identity, appearance, proportions and structure of the original subject and scene throughout the entire video. Keep faces, hands, clothing, objects and background consistent from frame to frame. Use only subtle, physically plausible motion. Keep the camera stable unless camera movement is explicitly requested. No morphing, melting, warping, wobbling or unintended changes."
+        return "$userPrompt. $stability"
     }
 
     private fun imageAsJpegBytes(uri: Uri, maxSideLimit: Int): ByteArray {
@@ -389,7 +394,7 @@ class MainActivity : Activity() {
             .build()
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/upload")
-            .header("User-Agent", "KadrAI-Android/1.5")
+            .header("User-Agent", "KadrAI-Android/1.7")
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
@@ -417,8 +422,8 @@ class MainActivity : Activity() {
         // Input order is verified against a successful live generation test.
         val data = JSONArray()
             .put(file)                       // image
-            .put(promptText)                 // prompt
-            .put(4)                          // steps
+            .put(buildStableMotionPrompt(promptText)) // prompt with temporal-stability guidance
+            .put(6)                          // steps: quality-oriented setting
             .put(DEFAULT_NEGATIVE_PROMPT)    // negative_prompt
             .put(durationSeconds)              // duration_seconds
             .put(1.0)                        // guidance_scale
@@ -613,6 +618,10 @@ class MainActivity : Activity() {
             "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, " +
             "最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, " +
             "画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, " +
-            "杂乱的背景, 三条腿, 背景人很多, 倒着走"
+            "杂乱的背景, 三条腿, 背景人很多, 倒着走, " +
+            "形变, 融化, 扭曲, 波动, 闪烁, 物体变形, 面部变化, " +
+            "morphing, melting, warping, wobbling, flicker, temporal inconsistency, " +
+            "changing identity, distorted face, distorted hands, unstable background, " +
+            "duplicated objects, unnatural deformation, frame-to-frame shape changes"
     }
 }
