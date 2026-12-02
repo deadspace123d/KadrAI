@@ -1,21 +1,25 @@
 package ru.kadrai.app
 
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
-import android.util.Base64
+import android.os.Environment
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.*
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
-import org.json.JSONArray
-import org.json.JSONObject
 
 class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
@@ -68,8 +72,8 @@ class MainActivity : Activity() {
         root.addView(generate)
         status = heading("Выбери фото и опиши, какое движение должно появиться.")
         root.addView(status)
-        root.addView(heading("Wan 2.2 · бесплатный общий GPU-сервер", 13f))
-        root.addView(heading("Оплата и API-токен не нужны. Возможны очередь, ожидание и временная недоступность сервера.", 12f))
+        root.addView(heading("Wan 2.2 · публичная очередь Hugging Face", 13f))
+        root.addView(heading("Без платного API, карты и пополнения баланса. У бесплатного сервера есть очередь и лимиты.", 12f))
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -94,23 +98,17 @@ class MainActivity : Activity() {
         status.text = "Подготавливаю фотографию…"
         worker.execute {
             try {
-                val imageDataUri = imageAsDataUri(image)
-                val imageBytes = Base64.decode(imageDataUri.substringAfter(","), Base64.NO_WRAP)
-                runOnUiThread { status.text = "Отправляю фото в бесплатную очередь Wan 2.2…" }
-                val videoUrl = submitFreeGeneration(imageBytes, text)
+                val imageBytes = imageAsJpegBytes(image)
+                runOnUiThread { status.text = "Загружаю фотографию в Hugging Face…" }
+                val imagePath = uploadImage(imageBytes)
+                runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
+                val eventId = submitGeneration(imagePath, text)
+                runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
+                val videoUrl = waitForVideo(eventId)
                 runOnUiThread {
                     generate.isEnabled = true
-                    status.text = "Видео готово!"
-                    val view = VideoView(this)
-                    val dialog = android.app.AlertDialog.Builder(this)
-                        .setTitle("Ваше видео")
-                        .setView(view)
-                        .setPositiveButton("Закрыть", null)
-                        .create()
-                    dialog.show()
-                    view.layoutParams = android.view.ViewGroup.LayoutParams(-1, 600)
-                    view.setVideoURI(Uri.parse(videoUrl))
-                    view.setOnPreparedListener { view.start() }
+                    status.text = "Видео готово! Можно посмотреть или сохранить MP4."
+                    showVideo(videoUrl)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -121,90 +119,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun submitFreeGeneration(imageBytes: ByteArray, promptText: String): String {
-        val boundary = "----KadrAI" + System.currentTimeMillis()
-        val connection = URL(FREE_WORKER_URL).openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 30000
-            connection.readTimeout = 240000
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            connection.setRequestProperty("Accept", "text/event-stream")
-
-            DataOutputStream(connection.outputStream).use { out ->
-                out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"image\"; filename=\"kadrai.jpg\"\r\n")
-                out.writeBytes("Content-Type: image/jpeg\r\n\r\n")
-                out.write(imageBytes)
-                out.writeBytes("\r\n--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"params\"\r\n")
-                out.writeBytes("Content-Type: application/json; charset=utf-8\r\n\r\n")
-                val params = JSONObject()
-                    .put("prompt", promptText)
-                    .put("duration_seconds", 3.5)
-                    .put("steps", 6)
-                out.write(params.toString().toByteArray(Charsets.UTF_8))
-                out.writeBytes("\r\n--$boundary--\r\n")
-                out.flush()
-            }
-
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                val stream = connection.errorStream ?: connection.inputStream
-                val message = stream.bufferedReader().use { it.readText() }
-                throw Exception("Сервер ответил HTTP $code: $message")
-            }
-
-            var eventName = "message"
-            val dataLines = mutableListOf<String>()
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.isEmpty()) {
-                        if (eventName == "complete") {
-                            val payload = JSONArray(dataLines.joinToString("\n"))
-                            val first = payload.opt(0)
-                            return extractVideoUrl(first)
-                                ?: throw Exception("Сервер завершил работу, но не вернул ссылку на MP4.")
-                        }
-                        if (eventName == "error") {
-                            val raw = dataLines.joinToString("\n")
-                            throw Exception("Ошибка модели: $raw")
-                        }
-                        if (eventName == "generating") {
-                            runOnUiThread { status.text = "Wan 2.2 генерирует видео. Ждём…" }
-                        }
-                        eventName = "message"
-                        dataLines.clear()
-                    } else if (line.startsWith("event:")) {
-                        eventName = line.substringAfter(":").trim()
-                    } else if (line.startsWith("data:")) {
-                        dataLines.add(line.substringAfter(":").trim())
-                    }
-                }
-            }
-            throw Exception("Соединение завершилось до получения видео. Возможно, сервер перегружен — попробуй ещё раз.")
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun extractVideoUrl(value: Any?): String? {
-        if (value is JSONObject) {
-            val url = value.optString("url")
-            if (url.startsWith("https://")) return url
-            val path = value.optString("path")
-            if (path.isNotBlank()) return "$HF_SPACE_BASE/gradio_api/file=$path"
-        }
-        if (value is String && value.startsWith("https://")) return value
-        return null
-    }
-
-    private fun imageAsDataUri(uri: Uri): String {
+    private fun imageAsJpegBytes(uri: Uri): ByteArray {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw Exception("Не удалось прочитать фотографию.")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw Exception("Не удалось прочитать фотографию.")
+        }
         var sample = 1
         while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -214,7 +134,12 @@ class MainActivity : Activity() {
         val maxSide = maxOf(bitmap.width, bitmap.height)
         if (maxSide > 1024) {
             val scale = 1024f / maxSide
-            val resized = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true)
+            val resized = Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
             bitmap.recycle()
             bitmap = resized
         }
@@ -226,12 +151,225 @@ class MainActivity : Activity() {
             quality -= 6
         } while (bytes.size() > 900_000 && quality >= 46)
         bitmap.recycle()
-        if (bytes.size() > 1_000_000) throw Exception("Фотография слишком большая после сжатия. Выбери другое изображение.")
-        return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        if (bytes.size() > 1_000_000) {
+            throw Exception("Фотография слишком большая после сжатия. Выбери другое изображение.")
+        }
+        return bytes.toByteArray()
+    }
+
+    // Upload directly to the public Gradio Space. Android does not have browser CORS restrictions.
+    private fun uploadImage(imageBytes: ByteArray): String {
+        val boundary = "----KadrAI" + System.currentTimeMillis()
+        val connection = openConnection("$HF_SPACE_BASE/gradio_api/upload")
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 60_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            DataOutputStream(connection.outputStream).use { out ->
+                out.writeBytes("--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"files\"; filename=\"kadrai.jpg\"\r\n")
+                out.writeBytes("Content-Type: image/jpeg\r\n\r\n")
+                out.write(imageBytes)
+                out.writeBytes("\r\n--$boundary--\r\n")
+                out.flush()
+            }
+            val code = connection.responseCode
+            val body = readBody(connection, code)
+            if (code !in 200..299) throw Exception("Ошибка загрузки фото (HTTP $code): $body")
+            val paths = JSONArray(body)
+            val path = paths.optString(0)
+            if (path.isBlank() || path == "null") throw Exception("Сервер не вернул путь загруженного фото.")
+            return path
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun submitGeneration(imagePath: String, promptText: String): String {
+        val file = JSONObject()
+            .put("path", imagePath)
+            .put("url", "$HF_SPACE_BASE/gradio_api/file=$imagePath")
+            .put("orig_name", "kadrai.jpg")
+            .put("size", JSONObject.NULL)
+            .put("mime_type", "image/jpeg")
+            .put("meta", JSONObject().put("_type", "gradio.FileData"))
+
+        // Input order is taken from the Space's public app.py generate_video UI.
+        val data = JSONArray()
+            .put(file)
+            .put(JSONObject.NULL) // optional last keyframe
+            .put(promptText)
+            .put(6) // inference steps
+            .put(DEFAULT_NEGATIVE_PROMPT)
+            .put(3.5) // seconds
+            .put(1.0) // guidance scale
+            .put(1.0) // guidance scale 2
+            .put(42) // seed
+            .put(true) // randomize seed
+            .put(6) // output quality
+            .put("UniPCMultistep")
+            .put(3.0) // flow shift
+            .put(16) // native 16 fps, no interpolation
+            .put(false) // safe mode
+            .put(true) // return video component
+
+        val connection = openConnection("$HF_SPACE_BASE/gradio_api/call/generate_video")
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 60_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/json")
+            connection.outputStream.use {
+                it.write(JSONObject().put("data", data).toString().toByteArray(Charsets.UTF_8))
+            }
+            val code = connection.responseCode
+            val body = readBody(connection, code)
+            if (code !in 200..299) throw Exception("Не удалось отправить задачу (HTTP $code): $body")
+            val eventId = JSONObject(body).optString("event_id")
+            if (eventId.isBlank() || eventId == "null") {
+                throw Exception("Сервер не вернул номер задачи: $body")
+            }
+            return eventId
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun waitForVideo(eventId: String): String {
+        val connection = openConnection("$HF_SPACE_BASE/gradio_api/call/generate_video/$eventId")
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 8 * 60_000
+            connection.setRequestProperty("Accept", "text/event-stream")
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throw Exception("Не удалось получить результат (HTTP $code): " + readBody(connection, code))
+            }
+
+            var eventName = "message"
+            val dataLines = mutableListOf<String>()
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) {
+                        val raw = dataLines.joinToString("\n")
+                        when (eventName) {
+                            "complete" -> {
+                                val payload = JSONArray(raw)
+                                val url = extractVideoUrl(payload.opt(0))
+                                return url ?: throw Exception("Генерация завершилась, но сервер не вернул ссылку на MP4.")
+                            }
+                            "error" -> {
+                                val message = try {
+                                    val parsed = JSONTokener(raw).nextValue()
+                                    if (parsed is String) parsed else parsed.toString()
+                                } catch (_: Exception) { raw }
+                                throw Exception("Ошибка модели: $message")
+                            }
+                            "generating" -> runOnUiThread {
+                                status.text = "Wan 2.2 генерирует видео. Это может занять несколько минут…"
+                            }
+                            "estimation" -> runOnUiThread {
+                                status.text = "Ожидаю GPU в бесплатной очереди Hugging Face…"
+                            }
+                        }
+                        eventName = "message"
+                        dataLines.clear()
+                    } else if (line.startsWith("event:")) {
+                        eventName = line.substringAfter(":").trim()
+                    } else if (line.startsWith("data:")) {
+                        dataLines.add(line.substringAfter(":").trim())
+                    }
+                }
+            }
+            throw Exception("Соединение завершилось до получения видео. Возможно, очередь перегружена — попробуй ещё раз.")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun extractVideoUrl(value: Any?): String? {
+        if (value is JSONObject) {
+            val url = value.optString("url")
+            if (url.startsWith("https://")) return url
+            if (url.startsWith("/")) return HF_SPACE_BASE + url
+            val path = value.optString("path")
+            if (path.isNotBlank() && path != "null") return "$HF_SPACE_BASE/gradio_api/file=$path"
+        }
+        if (value is String) {
+            if (value.startsWith("https://")) return value
+            if (value.startsWith("/")) return "$HF_SPACE_BASE/gradio_api/file=$value"
+        }
+        return null
+    }
+
+    private fun showVideo(videoUrl: String) {
+        val density = resources.displayMetrics.density
+        val video = VideoView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (230 * density).toInt()
+            )
+            setVideoURI(Uri.parse(videoUrl))
+            setMediaController(MediaController(this@MainActivity).also { it.setAnchorView(this) })
+            setOnPreparedListener { it.isLooping = true; start() }
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Ваше видео")
+            .setView(video)
+            .setNeutralButton("Сохранить MP4") { _, _ -> downloadVideo(videoUrl) }
+            .setPositiveButton("Закрыть", null)
+            .show()
+    }
+
+    private fun downloadVideo(videoUrl: String) {
+        try {
+            val request = DownloadManager.Request(Uri.parse(videoUrl))
+                .setTitle("KadrAI — готовое видео")
+                .setDescription("Сохранение MP4 в папку Загрузки")
+                .setMimeType("video/mp4")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS,
+                    "KadrAI_" + System.currentTimeMillis() + ".mp4"
+                )
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            manager.enqueue(request)
+            Toast.makeText(this, "Скачивание MP4 началось. Проверь папку «Загрузки».", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Не удалось скачать видео: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openConnection(address: String): HttpURLConnection =
+        (URL(address).openConnection() as HttpURLConnection).apply {
+            useCaches = false
+            setRequestProperty("User-Agent", "KadrAI-Android/1.1")
+        }
+
+    private fun readBody(connection: HttpURLConnection, code: Int): String {
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
     }
 
     companion object {
-        private const val FREE_WORKER_URL = "https://nifty-vid.niftyvid.workers.dev/generate"
         private const val HF_SPACE_BASE = "https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space"
+        private const val DEFAULT_NEGATIVE_PROMPT =
+            "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, " +
+            "最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, " +
+            "画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, " +
+            "杂乱的背景, 三条腿, 背背景人很多, 倒着走"
     }
 }
