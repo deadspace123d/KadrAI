@@ -375,7 +375,7 @@ class MainActivity : Activity() {
                 val request = Request.Builder()
                     .url("https://huggingface.co/api/spaces/zero-gpu/quota")
                     .header("Authorization", "Bearer $token")
-                    .header("User-Agent", "KadrAI-Android/1.10")
+                    .header("User-Agent", "KadrAI-Android/1.11")
                     .get()
                     .build()
                 httpClient.newCall(request).execute().use { response ->
@@ -399,9 +399,9 @@ class MainActivity : Activity() {
                     val baseMinutes = base / 60.0
                     val message = buildString {
                         append("Остаток ZeroGPU: %.1f мин из %.1f мин.".format(java.util.Locale.US, remainingMinutes, baseMinutes))
-                        if (resetsAt != null) append("\\nСброс квоты: ").append(resetsAt)
-                        else append("\\nВремя следующего сброса пока не указано.")
-                        append("\\n\\nЭто точные данные аккаунта. Если остаток есть, причина SSE event=error не в исчерпании базовой квоты.")
+                        if (resetsAt != null) append("\nСброс квоты: ").append(resetsAt)
+                        else append("\nВремя следующего сброса пока не указано.")
+                        append("\n\nЭто точные данные аккаунта. Если остаток есть, причина SSE event=error не в исчерпании базовой квоты.")
                     }
                     runOnUiThread { status.text = message }
                 }
