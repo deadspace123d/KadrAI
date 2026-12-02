@@ -6,14 +6,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
-import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
 import android.widget.*
 import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.UUID
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,7 +22,6 @@ class MainActivity : Activity() {
     private var photo: Uri? = null
     private lateinit var preview: ImageView
     private lateinit var prompt: EditText
-    private lateinit var token: EditText
     private lateinit var status: TextView
     private lateinit var generate: Button
 
@@ -58,26 +56,20 @@ class MainActivity : Activity() {
         })
         root.addView(heading("Сценарий видео"))
         prompt = EditText(this).apply {
-            hint = "Опиши движение, атмосферу и действия…"
+            hint = "Например: камера плавно приближается, волосы развеваются ветром…"
             minLines = 3
             gravity = Gravity.TOP
         }
         root.addView(prompt)
-        root.addView(heading("Replicate API token"))
-        token = EditText(this).apply {
-            hint = "r8_…"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine()
-        }
-        root.addView(token)
         generate = Button(this).apply {
-            text = "Создать видео"
+            text = "Создать видео бесплатно"
             setOnClickListener { generateVideo() }
         }
         root.addView(generate)
-        status = heading("Выбери фото, напиши сценарий и добавь API-токен.")
+        status = heading("Выбери фото и опиши, какое движение должно появиться.")
         root.addView(status)
-        root.addView(heading("Wan 2.2 I2V Fast · 720p", 13f))
+        root.addView(heading("Wan 2.2 · бесплатный общий GPU-сервер", 13f))
+        root.addView(heading("Оплата и API-токен не нужны. Возможны очередь, ожидание и временная недоступность сервера.", 12f))
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -89,64 +81,23 @@ class MainActivity : Activity() {
                 contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
             preview.setImageURI(it)
-            status.text = "Фото выбрано. Добавь сценарий."
+            status.text = "Фото выбрано. Теперь напиши сценарий."
         }
     }
 
     private fun generateVideo() {
         val image = photo ?: run { status.text = "Сначала выбери фотографию."; return }
         val text = prompt.text.toString().trim()
-        val secret = token.text.toString().trim().removePrefix("Bearer ").trim()
         if (text.isEmpty()) { status.text = "Напиши сценарий видео."; return }
-        if (secret.isEmpty()) { status.text = "Введи Replicate API token."; return }
 
         generate.isEnabled = false
         status.text = "Подготавливаю фотографию…"
         worker.execute {
             try {
-                val imageData = imageAsDataUri(image)
-                runOnUiThread { status.text = "Отправляю запрос в Wan 2.2…" }
-
-                val payload = JSONObject().put("input", JSONObject()
-                    .put("image", imageData)
-                    .put("prompt", text)
-                    .put("num_frames", 81)
-                    .put("resolution", "720p")
-                    .put("aspect_ratio", "16:9")
-                    .put("frames_per_second", 24)
-                    .put("go_fast", true))
-
-                val created = apiRequest(
-                    "https://api.replicate.com/v1/models/wan-video/wan-2.2-i2v-fast/predictions",
-                    "POST", secret, payload.toString()
-                )
-                val predictionId = created.optString("id")
-                if (predictionId.isBlank()) throw Exception("Replicate не вернул ID задачи: $created")
-
-                var prediction = created
-                var attempts = 0
-                while (prediction.optString("status") !in listOf("succeeded", "failed", "canceled")) {
-                    if (attempts++ >= 180) throw Exception("Генерация занимает слишком много времени. Попробуй проверить позже.")
-                    val state = prediction.optString("status", "starting")
-                    runOnUiThread {
-                        status.text = when (state) {
-                            "starting" -> "Задача запускается…"
-                            "processing" -> "Wan 2.2 генерирует видео…"
-                            else -> "Ожидаю запуска модели…"
-                        }
-                    }
-                    Thread.sleep(4000)
-                    prediction = apiRequest(
-                        "https://api.replicate.com/v1/predictions/$predictionId",
-                        "GET", secret, null
-                    )
-                }
-
-                if (prediction.optString("status") != "succeeded") {
-                    throw Exception("Генерация не удалась: " + prediction.optString("error", prediction.optString("status")))
-                }
-                val videoUrl = outputUrl(prediction.opt("output"))
-                    ?: throw Exception("Модель завершилась, но не вернула ссылку на видео.")
+                val imageDataUri = imageAsDataUri(image)
+                val imageBytes = Base64.decode(imageDataUri.substringAfter(","), Base64.NO_WRAP)
+                runOnUiThread { status.text = "Отправляю фото в бесплатную очередь Wan 2.2…" }
+                val videoUrl = submitFreeGeneration(imageBytes, text)
                 runOnUiThread {
                     generate.isEnabled = true
                     status.text = "Видео готово!"
@@ -163,41 +114,91 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    status.text = "Ошибка: " + (e.message ?: e.toString())
+                    status.text = "Не получилось: " + (e.message ?: e.toString())
                     generate.isEnabled = true
                 }
             }
         }
     }
 
-    private fun apiRequest(url: String, method: String, secret: String, body: String?): JSONObject {
-        val connection = URL(url).openConnection() as HttpURLConnection
+    private fun submitFreeGeneration(imageBytes: ByteArray, promptText: String): String {
+        val boundary = "----KadrAI" + System.currentTimeMillis()
+        val connection = URL(FREE_WORKER_URL).openConnection() as HttpURLConnection
         try {
-            connection.requestMethod = method
+            connection.requestMethod = "POST"
             connection.connectTimeout = 30000
-            connection.readTimeout = 60000
-            connection.setRequestProperty("Authorization", "Bearer $secret")
-            connection.setRequestProperty("Content-Type", "application/json")
-            if (body != null) {
-                connection.doOutput = true
-                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.readTimeout = 240000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            connection.setRequestProperty("Accept", "text/event-stream")
+
+            DataOutputStream(connection.outputStream).use { out ->
+                out.writeBytes("--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"image\"; filename=\"kadrai.jpg\"\r\n")
+                out.writeBytes("Content-Type: image/jpeg\r\n\r\n")
+                out.write(imageBytes)
+                out.writeBytes("\r\n--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"params\"\r\n")
+                out.writeBytes("Content-Type: application/json; charset=utf-8\r\n\r\n")
+                val params = JSONObject()
+                    .put("prompt", promptText)
+                    .put("duration_seconds", 3.5)
+                    .put("steps", 6)
+                out.write(params.toString().toByteArray(Charsets.UTF_8))
+                out.writeBytes("\r\n--$boundary--\r\n")
+                out.flush()
             }
+
             val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val response = stream.bufferedReader().use { it.readText() }
-            if (code !in 200..299) throw Exception("HTTP $code: $response")
-            return JSONObject(response)
+            if (code !in 200..299) {
+                val stream = connection.errorStream ?: connection.inputStream
+                val message = stream.bufferedReader().use { it.readText() }
+                throw Exception("Сервер ответил HTTP $code: $message")
+            }
+
+            var eventName = "message"
+            val dataLines = mutableListOf<String>()
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) {
+                        if (eventName == "complete") {
+                            val payload = JSONArray(dataLines.joinToString("\n"))
+                            val first = payload.opt(0)
+                            return extractVideoUrl(first)
+                                ?: throw Exception("Сервер завершил работу, но не вернул ссылку на MP4.")
+                        }
+                        if (eventName == "error") {
+                            val raw = dataLines.joinToString("\n")
+                            throw Exception("Ошибка модели: $raw")
+                        }
+                        if (eventName == "generating") {
+                            runOnUiThread { status.text = "Wan 2.2 генерирует видео. Ждём…" }
+                        }
+                        eventName = "message"
+                        dataLines.clear()
+                    } else if (line.startsWith("event:")) {
+                        eventName = line.substringAfter(":").trim()
+                    } else if (line.startsWith("data:")) {
+                        dataLines.add(line.substringAfter(":").trim())
+                    }
+                }
+            }
+            throw Exception("Соединение завершилось до получения видео. Возможно, сервер перегружен — попробуй ещё раз.")
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun outputUrl(output: Any?): String? {
-        return when (output) {
-            is String -> output.takeIf { it.startsWith("https://") }
-            is JSONArray -> (0 until output.length()).firstNotNullOfOrNull { output.optString(it).takeIf { value -> value.startsWith("https://") } }
-            else -> null
+    private fun extractVideoUrl(value: Any?): String? {
+        if (value is JSONObject) {
+            val url = value.optString("url")
+            if (url.startsWith("https://")) return url
+            val path = value.optString("path")
+            if (path.isNotBlank()) return "$HF_SPACE_BASE/gradio_api/file=$path"
         }
+        if (value is String && value.startsWith("https://")) return value
+        return null
     }
 
     private fun imageAsDataUri(uri: Uri): String {
@@ -227,5 +228,10 @@ class MainActivity : Activity() {
         bitmap.recycle()
         if (bytes.size() > 1_000_000) throw Exception("Фотография слишком большая после сжатия. Выбери другое изображение.")
         return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+    }
+
+    companion object {
+        private const val FREE_WORKER_URL = "https://nifty-vid.niftyvid.workers.dev/generate"
+        private const val HF_SPACE_BASE = "https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space"
     }
 }
