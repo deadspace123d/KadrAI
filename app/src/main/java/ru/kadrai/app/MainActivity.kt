@@ -282,7 +282,7 @@ class MainActivity : Activity() {
             .build()
         httpClient.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw Exception("Ошибка загрузки фото (HTTP $"+"{response.code}): $"+"text")
+            if (!response.isSuccessful) throw Exception("Ошибка загрузки фото (HTTP ${response.code}): $text")
             val paths = JSONArray(text)
             val path = paths.optString(0)
             if (path.isBlank() || path == "null") throw Exception("Сервер не вернул путь загруженного фото.")
@@ -293,7 +293,7 @@ class MainActivity : Activity() {
     private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int): String {
         val file = JSONObject()
             .put("path", imagePath)
-            .put("url", "${HF_SPACE_BASE}/gradio_api/file=$"+"imagePath")
+            .put("url", "${HF_SPACE_BASE}/gradio_api/file=$imagePath")
             .put("orig_name", "kadrai.jpg")
             .put("size", imageSize)
             .put("mime_type", "image/jpeg")
@@ -325,23 +325,23 @@ class MainActivity : Activity() {
             .build()
         httpClient.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw Exception("Не удалось отправить задачу (HTTP $"+"{response.code}): $"+"text")
+            if (!response.isSuccessful) throw Exception("Не удалось отправить задачу (HTTP ${response.code}): $text")
             val eventId = JSONObject(text).optString("event_id")
-            if (eventId.isBlank() || eventId == "null") throw Exception("Сервер не вернул номер задачи: $"+"text")
+            if (eventId.isBlank() || eventId == "null") throw Exception("Сервер не вернул номер задачи: $text")
             return eventId
         }
     }
 
     private fun waitForVideo(eventId: String): String {
         val request = Request.Builder()
-            .url("${HF_SPACE_BASE}/gradio_api/call/generate_video/$"+"eventId")
+            .url("${HF_SPACE_BASE}/gradio_api/call/generate_video/$eventId")
             .header("User-Agent", "KadrAI-Android/1.2")
             .header("Accept", "text/event-stream")
             .get()
             .build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw Exception("Не удалось получить результат (HTTP $"+"{response.code}): " +
+                throw Exception("Не удалось получить результат (HTTP ${response.code}): " +
                     response.body?.string().orEmpty())
             }
             val replica = response.header("x-proxied-replica") ?: "не указан"
@@ -362,7 +362,7 @@ class MainActivity : Activity() {
                             "complete" -> {
                                 val payload = JSONArray(raw)
                                 val url = extractVideoUrl(payload.opt(0)) ?: extractVideoUrl(payload.opt(1))
-                                return url ?: throw Exception("Генерация завершилась без ссылки на MP4. Ответ: $"+"raw")
+                                return url ?: throw Exception("Генерация завершилась без ссылки на MP4. Ответ: $raw")
                             }
                             "error" -> {
                                 val parsed = try { JSONTokener(raw).nextValue() } catch (_: Exception) { raw }
@@ -374,7 +374,7 @@ class MainActivity : Activity() {
                                     is String -> parsed.takeIf { v -> v.isNotBlank() && v != "null" } ?: "Пустая ошибка Wan 2.2."
                                     else -> parsed.toString()
                                 }
-                                throw Exception(message + "\\nДиагностика SSE: replica=$"+"replica; " + eventTrace.joinToString(" | "))
+                                throw Exception(message + "\nДиагностика SSE: replica=$replica; " + eventTrace.joinToString(" | "))
                             }
                             "generating" -> runOnUiThread { status.text = "Wan 2.2 генерирует видео…" }
                             "estimation" -> runOnUiThread { status.text = "Ожидаю GPU в бесплатной очереди…" }
@@ -388,7 +388,7 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            throw Exception("SSE-соединение закрылось до получения видео. GPU-копия: $"+"replica")
+            throw Exception("SSE-соединение закрылось до получения видео. GPU-копия: $replica")
         }
     }
 
@@ -399,10 +399,10 @@ class MainActivity : Activity() {
             .get()
             .build()
         httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw Exception("Не удалось скачать MP4 с GPU-копии (HTTP $"+"{response.code}).")
+            if (!response.isSuccessful) throw Exception("Не удалось скачать MP4 с GPU-копии (HTTP ${response.code}).")
             val body = response.body ?: throw Exception("Сервер вернул пустой MP4.")
             if (body.contentLength() in 1..9_999) throw Exception("Сервер вернул слишком маленький MP4.")
-            val file = File(cacheDir, "kadrai_video_$"+"{System.currentTimeMillis()}.mp4")
+            val file = File(cacheDir, "kadrai_video_${System.currentTimeMillis()}.mp4")
             body.byteStream().use { input -> FileOutputStream(file).use { output -> input.copyTo(output) } }
             if (file.length() < 10_000) {
                 file.delete()
