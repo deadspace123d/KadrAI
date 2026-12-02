@@ -364,81 +364,78 @@ class MainActivity : Activity() {
     private fun checkZeroGpuQuota() {
         val token = hfTokenInput.text.toString().trim()
         if (!token.startsWith("hf_")) {
-            status.text = "Сначала добавь Hugging Face-токен."
+            status.text = "Сначала добавь токен Hugging Face."
             return
         }
         securePrefs.edit().putString("hf_token", token).apply()
         quotaButton.isEnabled = false
-        status.text = "Проверяю квоту ZeroGPU в аккаунте Hugging Face…"
+        status.text = "Проверяю остаток бесплатного GPU-времени…"
         worker.execute {
             try {
                 val request = Request.Builder()
                     .url("https://huggingface.co/api/spaces/zero-gpu/quota")
                     .header("Authorization", "Bearer $token")
-                    .header("User-Agent", "KadrAI-Android/1.11")
+                    .header("User-Agent", "KadrAI-Android/1.13")
                     .get()
                     .build()
                 httpClient.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         val reason = when (response.code) {
-                            401 -> "Токен не принят (HTTP 401). Проверь его."
-                            403 -> "У токена нет разрешения на чтение данных биллинга (HTTP 403). Нужен fine-grained токен с правом Billing → Read billing usage and payment method status."
-                            else -> "Hugging Face вернул HTTP ${response.code}: ${body.take(500)}"
+                            401 -> "Токен не принят (ошибка 401). Проверь его."
+                            403 -> "Нет доступа к данным квоты (ошибка 403). Для токена нужно разрешение на чтение данных биллинга."
+                            else -> "Hugging Face вернул ошибку \${response.code}: \${body.take(500)}"
                         }
                         throw Exception(reason)
                     }
                     val json = JSONObject(body)
-                    // Hugging Face returns GPU-seconds using API keys:
-                    // base, current (remaining), resetsAt, overquotaUsed, runs.
                     val remainingSeconds = json.optDouble("current", Double.NaN)
                     val baseSeconds = json.optDouble("base", Double.NaN)
                     if (remainingSeconds.isNaN() || baseSeconds.isNaN()) {
-                        throw Exception("Hugging Face вернул неожиданный ответ квоты: ${body.take(500)}")
+                        throw Exception("Получен неизвестный формат ответа квоты: \${body.take(500)}")
                     }
+                    val usedSeconds = (baseSeconds - remainingSeconds).coerceAtLeast(0.0)
                     val resetsAt = json.optString("resetsAt").takeIf { it.isNotBlank() && it != "null" }
                     val overquotaUsed = json.optDouble("overquotaUsed", 0.0)
                     val runs = json.optJSONObject("runs")
+                    val ru = java.util.Locale("ru", "RU")
+                    fun number(value: Double, digits: Int): String =
+                        String.format(ru, "%.\${digits}f", value)
+                    fun localTime(value: String, pattern: String): String = try {
+                        java.time.Instant.parse(value)
+                            .atZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern(pattern, ru))
+                    } catch (_: Exception) { value }
+
                     val message = buildString {
-                        append("Остаток ZeroGPU: %.1f сек (%.2f мин) из %.0f сек (%.1f мин).".format(
-                            java.util.Locale.US,
-                            remainingSeconds,
-                            remainingSeconds / 60.0,
-                            baseSeconds,
-                            baseSeconds / 60.0
-                        ))
+                        append("ОСТАТОК GPU-ВРЕМЕНИ\n")
+                        append(number(remainingSeconds, 1)).append(" сек. (")
+                            .append(number(remainingSeconds / 60.0, 2)).append(" мин.) из ")
+                            .append(number(baseSeconds, 0)).append(" сек. (")
+                            .append(number(baseSeconds / 60.0, 1)).append(" мин.)")
+                        append("\nИспользовано: ").append(number(usedSeconds, 1)).append(" сек.")
                         if (resetsAt != null) {
-                            val resetText = try {
-                                java.time.Instant.parse(resetsAt)
-                                    .atZone(java.time.ZoneId.systemDefault())
-                                    .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
-                            } catch (_: Exception) { resetsAt }
-                            append("\\nСброс GPU-квоты: ").append(resetText).append(" (местное время)")
-                        } else append("\\nВремя следующего сброса пока не указано.")
+                            append("\nОбновление квоты: ").append(localTime(resetsAt, "dd.MM.yyyy, HH:mm"))
+                        } else append("\nВремя обновления квоты пока неизвестно.")
                         if (runs != null) {
-                            append("\\nЗапуски: ")
-                                .append(runs.optInt("used", 0)).append(" из ")
-                                .append(runs.optInt("limit", 0))
-                                .append("; осталось: ").append(runs.optInt("remaining", 0))
+                            append("\n\nЗАПУСКИ ВИДЕО\n")
+                            append("Использовано: ").append(runs.optInt("used", 0))
+                                .append(" из ").append(runs.optInt("limit", 0))
+                            append("\nОсталось запусков: ").append(runs.optInt("remaining", 0))
                             val runsReset = runs.optString("resetsAt").takeIf { it.isNotBlank() && it != "null" }
                             if (runsReset != null) {
-                                val runsResetText = try {
-                                    java.time.Instant.parse(runsReset)
-                                        .atZone(java.time.ZoneId.systemDefault())
-                                        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-                                } catch (_: Exception) { runsReset }
-                                append(" (сброс в ").append(runsResetText).append(")")
+                                append("\nОбновление лимита запусков: ").append(localTime(runsReset, "HH:mm"))
                             }
                         }
                         if (overquotaUsed > 0.0) {
-                            append("\\nИспользовано сверх базовой квоты: %.1f сек.".format(java.util.Locale.US, overquotaUsed))
+                            append("\nИспользовано сверх лимита: ").append(number(overquotaUsed, 1)).append(" сек.")
                         }
-                        append("\\n\\nДанные получены напрямую из Hugging Face.")
+                        append("\n\nДанные получены напрямую от Hugging Face.")
                     }
                     runOnUiThread { status.text = message }
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Не удалось проверить квоту: ${e.message ?: e.toString()}" }
+                runOnUiThread { status.text = "Не удалось проверить квоту: " + (e.message ?: e.toString()) }
             } finally {
                 runOnUiThread { quotaButton.isEnabled = true }
             }
@@ -567,7 +564,7 @@ class MainActivity : Activity() {
             .build()
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/upload")
-            .header("User-Agent", "KadrAI-Android/1.11")
+            .header("User-Agent", "KadrAI-Android/1.13")
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
@@ -621,7 +618,7 @@ class MainActivity : Activity() {
 
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/call/generate_video")
-            .header("User-Agent", "KadrAI-Android/1.9")
+            .header("User-Agent", "KadrAI-Android/1.13")
             .header("Authorization", "Bearer $token")
             .post(JSONObject().put("data", data).toString()
                 .toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -639,7 +636,7 @@ class MainActivity : Activity() {
     private fun waitForVideo(eventId: String, token: String): String {
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/call/generate_video/$eventId")
-            .header("User-Agent", "KadrAI-Android/1.9")
+            .header("User-Agent", "KadrAI-Android/1.13")
             .header("Authorization", "Bearer $token")
             .header("Accept", "text/event-stream")
             .get()
@@ -701,7 +698,7 @@ class MainActivity : Activity() {
     private fun downloadVideoToCache(videoUrl: String, token: String): File {
         val request = Request.Builder()
             .url(videoUrl)
-            .header("User-Agent", "KadrAI-Android/1.9")
+            .header("User-Agent", "KadrAI-Android/1.13")
             .header("Authorization", "Bearer $token")
             .get()
             .build()
