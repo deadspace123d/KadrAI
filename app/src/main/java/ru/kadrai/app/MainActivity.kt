@@ -342,11 +342,14 @@ class MainActivity : Activity() {
 
             var eventName = "message"
             val dataLines = mutableListOf<String>()
+            val eventTrace = mutableListOf<String>()
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (line.isEmpty()) {
                         val raw = dataLines.joinToString("\n")
+                        eventTrace.add("event=" + eventName + " data=" + raw.take(1200))
+                        if (eventTrace.size > 12) eventTrace.removeAt(0)
                         when (eventName) {
                             "complete" -> {
                                 val payload = JSONArray(raw)
@@ -363,7 +366,7 @@ class MainActivity : Activity() {
                                     raw
                                 }
                                 val message = when (parsed) {
-                                    null, JSONObject.NULL -> "Сервер Wan 2.2 вернул пустое описание ошибки. Возможно, бесплатный GPU временно перегружен или задача прервалась. Подожди немного и попробуй ещё раз."
+                                    null, JSONObject.NULL -> "Сервер вернул пустую ошибку. Диагностика SSE: " + eventTrace.joinToString(" | ")
                                     is JSONObject -> parsed.optString("message")
                                         .takeIf { it.isNotBlank() && it != "null" }
                                         ?: parsed.optString("error")
