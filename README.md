@@ -1,11 +1,31 @@
 # KadrAI
 
-Android app for image-to-video generation.
+Android-приложение для отправки фотографии и текстового сценария в сервис генерации видео.
 
-## Build
+## Сборка APK
 
-GitHub Actions builds a debug APK on every push to `main`. Download it from the workflow run's Artifacts section.
+GitHub Actions автоматически собирает debug APK при каждом push в ветку `main`. Готовый файл появляется в разделе **Artifacts** успешного запуска workflow.
 
-## Current integration status
+## Что реализовано
 
-The app provides image selection, prompt entry, generation request handling, progress polling, and video playback. To generate real videos, configure an image-to-video API endpoint that accepts multipart form data (`image`, `prompt`) and returns JSON containing `job_id`; the status endpoint must return `status` and, on completion, `video_url`. The API endpoint and optional bearer token are configured in the app. A compatible Wan 2.2 inference service is required; the app does not bundle model weights or provide inference hosting.
+- Выбор фотографии из галереи.
+- Ввод текстового сценария.
+- Настройка HTTPS-адреса API и необязательного Bearer-токена.
+- Отправка изображения и сценария в виде multipart/form-data.
+- Получение и воспроизведение видео по ссылке `video_url` из JSON-ответа.
+
+## Формат API
+
+Приложение сейчас ожидает синхронный ответ HTTP 2xx с JSON вида:
+
+```json
+{
+  "video_url": "https://example.com/generated-video.mp4"
+}
+```
+
+Запрос отправляется методом POST на указанный endpoint. Multipart-поля: `prompt` (текст) и `image` (файл изображения). Если задан токен, он передаётся как `Authorization: Bearer ...`.
+
+## Важно
+
+Приложение не содержит веса модели Wan 2.2 и само по себе не генерирует видео. Для реальной генерации нужен совместимый сервер/API с GPU, доступный по HTTPS. Асинхронная схема с `job_id` и опросом статуса пока не реализована.
