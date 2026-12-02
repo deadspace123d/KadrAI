@@ -453,39 +453,22 @@ class MainActivity : Activity() {
         }
         securePrefs.edit().putString("hf_token", token).apply()
 
-        pinnedReplica = null
         generate.isEnabled = false
         status.text = "Подготавливаю фотографию…"
         val durationSeconds = doubleArrayOf(2.5, 3.5, 5.0)[durationSpinner.selectedItemPosition.coerceIn(0, 2)]
         worker.execute {
             try {
                 val imageBytes = imageAsJpegBytes(image, 832)
-                var completedVideo: File? = null
-                for (attempt in 0..1) {
-                    try {
-                        // A replica can be recycled or reassigned mid-session. Restart the
-                        // complete Gradio session once on a fresh HTTP connection if that happens.
-                        pinnedReplica = null
-                        httpClient.connectionPool.evictAll()
-                        runOnUiThread {
-                            status.text = if (attempt == 0) "Загружаю фотографию в Hugging Face…"
-                                else "Сервер сменил GPU-копию. Переподключаюсь и повторяю запуск…"
-                        }
-                        val imagePath = uploadImage(imageBytes, token)
-                        runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
-                        val eventId = submitGeneration(imagePath, text, imageBytes.size, token, durationSeconds)
-                        runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
-                        val videoUrl = waitForVideo(eventId, token)
-                        runOnUiThread { status.text = "Загружаю готовый MP4…" }
-                        completedVideo = downloadVideoToCache(videoUrl, token)
-                        break
-                    } catch (e: ReplicaChangedException) {
-                        if (attempt == 1) throw e
-                        pinnedReplica = null
-                        httpClient.connectionPool.evictAll()
+                val videoFile = try {
+                    generateOnSpace(imageBytes, text, token, durationSeconds, HF_SPACE_BASE, false)
+                } catch (backupError: Exception) {
+                    val message = backupError.message.orEmpty()
+                    if (message.contains("HTTP 401") || message.contains("HTTP 403")) throw backupError
+                    runOnUiThread {
+                        status.text = "Основной сервер не ответил. Переключаюсь на Wan 2.2 Fast…"
                     }
+                    generateOnSpace(imageBytes, text, token, durationSeconds, HF_FAST_SPACE_BASE, true)
                 }
-                val videoFile = completedVideo ?: throw Exception("Не удалось восстановить соединение с GPU.")
                 runOnUiThread {
                     generate.isEnabled = true
                     status.text = "Видео готово! Можно посмотреть или сохранить MP4."
@@ -495,12 +478,46 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     val message = e.message ?: e.toString()
                     status.text = if (message.contains("HTTP 401") || message.contains("HTTP 403")) {
-                        "Hugging Face не принял токен. Создай Read-токен и вставь его заново."
-                    } else "Не получилось: $message"
+                        "Hugging Face не принял токен. Проверь Read-токен и разрешение на доступ."
+                    } else "Не получилось на основном и резервном серверах: $message"
                     generate.isEnabled = true
                 }
             }
         }
+    }
+
+    private fun generateOnSpace(
+        imageBytes: ByteArray,
+        promptText: String,
+        token: String,
+        durationSeconds: Double,
+        baseUrl: String,
+        officialFast: Boolean
+    ): File {
+        var lastReplicaError: Exception? = null
+        for (attempt in 0..1) {
+            try {
+                // A new server or replica requires a completely fresh Gradio session.
+                pinnedReplica = null
+                httpClient.connectionPool.evictAll()
+                runOnUiThread {
+                    status.text = if (officialFast) "Загружаю фото на резервный Wan 2.2 Fast…"
+                        else if (attempt == 0) "Загружаю фотографию в Hugging Face…"
+                        else "GPU-копия сменилась. Переподключаюсь…"
+                }
+                val imagePath = uploadImage(imageBytes, token, baseUrl)
+                runOnUiThread { status.text = "Фото загружено. Отправляю задачу Wan 2.2…" }
+                val eventId = submitGeneration(imagePath, promptText, imageBytes.size, token, durationSeconds, baseUrl, officialFast)
+                runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
+                val videoUrl = waitForVideo(eventId, token, baseUrl)
+                runOnUiThread { status.text = "Загружаю готовый MP4…" }
+                return downloadVideoToCache(videoUrl, token)
+            } catch (e: ReplicaChangedException) {
+                lastReplicaError = e
+                if (attempt == 1) throw e
+            }
+        }
+        throw lastReplicaError ?: Exception("Не удалось восстановить соединение с GPU.")
     }
 
     private fun buildStableMotionPrompt(userPrompt: String): String {
@@ -556,14 +573,14 @@ class MainActivity : Activity() {
 
     // All four stages use the same OkHttpClient and persistent HTTP/2 connection.
     // HF Spaces can route separate TCP connections to different replicas; that breaks Gradio sessions.
-    private fun uploadImage(imageBytes: ByteArray, token: String): String {
+    private fun uploadImage(imageBytes: ByteArray, token: String, baseUrl: String): String {
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("files", "kadrai.jpg",
                 imageBytes.toRequestBody("image/jpeg".toMediaType()))
             .build()
         val request = Request.Builder()
-            .url("${HF_SPACE_BASE}/gradio_api/upload")
+            .url("$baseUrl/gradio_api/upload")
             .header("User-Agent", "KadrAI-Android/1.13")
             .header("Authorization", "Bearer $token")
             .post(body)
@@ -579,46 +596,59 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int, token: String, durationSeconds: Double): String {
+    private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int, token: String, durationSeconds: Double, baseUrl: String, officialFast: Boolean): String {
         val file = JSONObject()
             .put("path", imagePath)
-            .put("url", "${HF_SPACE_BASE}/gradio_api/file=$imagePath")
+            .put("url", "$baseUrl/gradio_api/file=$imagePath")
             .put("orig_name", "kadrai.jpg")
             .put("size", imageSize)
             .put("mime_type", "image/jpeg")
             .put("meta", JSONObject().put("_type", "gradio.FileData"))
 
-        // Backup Wan 2.2 Space: its 24-input API was verified by a successful
-        // live upload -> generation -> SSE -> MP4 download test.
-        val data = JSONArray()
-            .put(file)                       // image
-            .put(JSONObject.NULL)            // optional mask
-            .put("Single Image")             // input mode
-            .put(buildStableMotionPrompt(promptText))
-            .put("Cinematic")                // style
-            .put("Slow Push In")             // camera movement
-            .put("Medium")                    // motion strength
-            .put(true)
-            .put(true)
-            .put("Auto (keep source ratio)")
-            .put(durationSeconds)             // duration
-            .put(16)                          // inference steps
-            .put("Balanced")
-            .put(6)
-            .put("")                          // optional extra prompt
-            .put(7)
-            .put(42)
-            .put(true)
-            .put(1.0)
-            .put(1.0)
-            .put("UniPCMultistep")
-            .put(3.0)
-            .put(true)
-            .put(true)
+        val data = if (officialFast) {
+            // Official Wan 2.2 Fast Space: 9 inputs, validated by live end-to-end test.
+            JSONArray()
+                .put(file)
+                .put(buildStableMotionPrompt(promptText))
+                .put(6)
+                .put(DEFAULT_NEGATIVE_PROMPT)
+                .put(3.5)
+                .put(1.0)
+                .put(1.0)
+                .put(42)
+                .put(true)
+        } else {
+            // Backup Wan 2.2 Space: its 24-input API was verified by a live end-to-end test.
+            JSONArray()
+                .put(file)
+                .put(JSONObject.NULL)
+                .put("Single Image")
+                .put(buildStableMotionPrompt(promptText))
+                .put("Cinematic")
+                .put("Slow Push In")
+                .put("Medium")
+                .put(true)
+                .put(true)
+                .put("Auto (keep source ratio)")
+                .put(durationSeconds)
+                .put(16)
+                .put("Balanced")
+                .put(6)
+                .put("")
+                .put(7)
+                .put(42)
+                .put(true)
+                .put(1.0)
+                .put(1.0)
+                .put("UniPCMultistep")
+                .put(3.0)
+                .put(true)
+                .put(true)
+        }
 
         val request = Request.Builder()
-            .url("${HF_SPACE_BASE}/gradio_api/call/generate_video")
-            .header("User-Agent", "KadrAI-Android/1.13")
+            .url("$baseUrl/gradio_api/call/generate_video")
+            .header("User-Agent", "KadrAI-Android/1.14")
             .header("Authorization", "Bearer $token")
             .post(JSONObject().put("data", data).toString()
                 .toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -633,9 +663,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun waitForVideo(eventId: String, token: String): String {
+    private fun waitForVideo(eventId: String, token: String, baseUrl: String): String {
         val request = Request.Builder()
-            .url("${HF_SPACE_BASE}/gradio_api/call/generate_video/$eventId")
+            .url("$baseUrl/gradio_api/call/generate_video/$eventId")
             .header("User-Agent", "KadrAI-Android/1.13")
             .header("Authorization", "Bearer $token")
             .header("Accept", "text/event-stream")
@@ -648,7 +678,7 @@ class MainActivity : Activity() {
             }
             verifyReplica(response)
             val replica = response.header("x-proxied-replica") ?: "не указан"
-            runOnUiThread { status.text = "Соединение с GPU-копией $"+ "replica. Ожидаю видео…" }
+            runOnUiThread { status.text = "Соединение с GPU-копией $replica. Ожидаю видео…" }
             var eventName = "message"
             val dataLines = mutableListOf<String>()
             val eventTrace = mutableListOf<String>()
@@ -664,7 +694,7 @@ class MainActivity : Activity() {
                         when (eventName) {
                             "complete" -> {
                                 val payload = JSONArray(raw)
-                                val url = extractVideoUrl(payload.opt(0)) ?: extractVideoUrl(payload.opt(1))
+                                val url = extractVideoUrl(payload.opt(0), baseUrl) ?: extractVideoUrl(payload.opt(1), baseUrl)
                                 return url ?: throw Exception("Генерация завершилась без ссылки на MP4. Ответ: $raw")
                             }
                             "error" -> {
@@ -726,20 +756,20 @@ class MainActivity : Activity() {
         pinnedReplica = replica
     }
 
-    private fun extractVideoUrl(value: Any?): String? {
+    private fun extractVideoUrl(value: Any?, baseUrl: String): String? {
         if (value is JSONObject) {
             // Gradio 6 VideoData: { video: { path, url, ... }, subtitles: null }
             for (key in listOf("video", "path", "url", "value")) {
                 val nested = value.opt(key)
                 if (nested != null && nested !== JSONObject.NULL) {
-                    val found = extractVideoUrl(nested)
+                    val found = extractVideoUrl(nested, baseUrl)
                     if (found != null) return found
                 }
             }
         }
         if (value is String) {
             if (value.startsWith("https://") || value.startsWith("http://")) return value
-            if (value.startsWith("/")) return "$HF_SPACE_BASE/gradio_api/file=$value"
+            if (value.startsWith("/")) return "$baseUrl/gradio_api/file=$value"
         }
         return null
     }
@@ -799,6 +829,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val HF_SPACE_BASE = "https://dream2589632147-dream-wan2-2-fp8da-aoti-preview-2.hf.space"
+        private const val HF_FAST_SPACE_BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
         private const val DEFAULT_NEGATIVE_PROMPT =
             "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, " +
             "最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, " +
