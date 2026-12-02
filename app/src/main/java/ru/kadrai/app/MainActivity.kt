@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     private lateinit var generate: Button
     private lateinit var hfTokenInput: EditText
     private lateinit var securePrefs: SharedPreferences
+    private lateinit var durationSpinner: Spinner
+    private lateinit var settingsPrefs: SharedPreferences
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,21 +64,38 @@ class MainActivity : Activity() {
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
-        window.statusBarColor = 0xFF0B0D16.toInt()
-        window.navigationBarColor = 0xFF0B0D16.toInt()
+        settingsPrefs = getSharedPreferences("kadrai_settings", MODE_PRIVATE)
+        val isLightTheme = settingsPrefs.getBoolean("light_theme", false)
+        val pageBackground = if (isLightTheme) 0xFFF4F5FA.toInt() else 0xFF0B0D16.toInt()
+        window.statusBarColor = pageBackground
+        window.navigationBarColor = pageBackground
+        window.decorView.systemUiVisibility = if (isLightTheme)
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
 
+        fun themed(value: Int): Int = when (value) {
+            0xFF0B0D16.toInt() -> pageBackground
+            0xFF171A28.toInt() -> if (isLightTheme) 0xFFFFFFFF.toInt() else value
+            0xFF24283A.toInt() -> if (isLightTheme) 0xFFEEF0F7.toInt() else value
+            0xFF292D42.toInt(), 0xFF30344B.toInt() -> if (isLightTheme) 0xFFDDE1EC.toInt() else value
+            0xFFF4F5FF.toInt() -> if (isLightTheme) 0xFF202235.toInt() else value
+            0xFF9DA3B8.toInt() -> if (isLightTheme) 0xFF73798D.toInt() else value
+            0xFF777E95.toInt() -> if (isLightTheme) 0xFF858B9D.toInt() else value
+            0xFFB9AEFF.toInt() -> if (isLightTheme) 0xFF705CCB.toInt() else value
+            0xFF24203D.toInt() -> if (isLightTheme) 0xFFECE9FA.toInt() else value
+            else -> value
+        }
         fun panel(color: Int, radius: Float = 22f, stroke: Int = 0): android.graphics.drawable.GradientDrawable =
             android.graphics.drawable.GradientDrawable().apply {
-                setColor(color)
+                setColor(themed(color))
                 cornerRadius = radius * resources.displayMetrics.density
-                if (stroke != 0) setStroke((1 * resources.displayMetrics.density).toInt(), stroke)
+                if (stroke != 0) setStroke((1 * resources.displayMetrics.density).toInt(), themed(stroke))
             }
         fun text(value: String, size: Float, color: Int, bold: Boolean = false) =
             TextView(this).apply {
                 text = value
                 textSize = size
-                setTextColor(color)
-                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(themed(color))
+                typeface = android.graphics.Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", android.graphics.Typeface.NORMAL)
                 includeFontPadding = false
             }
         fun space(height: Int) = android.view.View(this).apply {
@@ -88,7 +107,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(28))
-            setBackgroundColor(0xFF0B0D16.toInt())
+            setBackgroundColor(pageBackground)
         }
 
         val brandRow = LinearLayout(this).apply {
@@ -99,16 +118,23 @@ class MainActivity : Activity() {
         val ai = text("AI", 29f, 0xFF9C8CFF.toInt(), true)
         brandRow.addView(brand)
         brandRow.addView(ai)
-        val free = text("FREE", 10f, 0xFFB9AEFF.toInt(), true).apply {
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = panel(0xFF24203D.toInt(), 30f)
+        val themeButton = Button(this).apply {
+            text = if (isLightTheme) "☾" else "☼"
+            contentDescription = "Сменить тему приложения"
+            isAllCaps = false
+            textSize = 19f
+            setTextColor(themed(white))
+            background = panel(0xFF24283A.toInt(), 14f)
+            setOnClickListener {
+                settingsPrefs.edit().putBoolean("light_theme", !isLightTheme).apply()
+                recreate()
+            }
         }
-        brandRow.addView(free, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(12) })
+        brandRow.addView(android.view.View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        brandRow.addView(themeButton, LinearLayout.LayoutParams(dp(46), dp(42)))
         root.addView(brandRow)
-        root.addView(space(8))
+        root.addView(space(18))
         root.addView(text("Оживи свои фотографии", 23f, white, true))
-        root.addView(space(5))
-        root.addView(text("Создавай короткие AI-видео из одного кадра", 14f, muted))
 
         root.addView(space(22))
         val previewCard = LinearLayout(this).apply {
@@ -154,10 +180,28 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(15), dp(16), dp(15))
             background = panel(0xFF171A28.toInt(), 18f, 0xFF30344B.toInt())
         }
+        prompt.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
         root.addView(prompt, LinearLayout.LayoutParams(-1, -2))
 
         root.addView(space(18))
-        root.addView(text("02  ·  БЕСПЛАТНЫЙ ДОСТУП", 12f, 0xFFB9AEFF.toInt(), true))
+        root.addView(text("ДЛИТЕЛЬНОСТЬ ВИДЕО", 12f, 0xFFB9AEFF.toInt(), true))
+        root.addView(space(8))
+        val durationLabels = arrayOf("2,5 секунды", "3,5 секунды", "5 секунд")
+        durationSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, durationLabels)
+            setSelection(settingsPrefs.getInt("duration_index", 0).coerceIn(0, 2))
+            background = panel(0xFF171A28.toInt(), 16f, 0xFF30344B.toInt())
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    settingsPrefs.edit().putInt("duration_index", position).apply()
+                }
+            }
+        }
+        root.addView(durationSpinner, LinearLayout.LayoutParams(-1, dp(52)))
+
+        root.addView(space(18))
+        root.addView(text("HUGGING FACE TOKEN", 12f, 0xFFB9AEFF.toInt(), true))
         root.addView(space(9))
         hfTokenInput = EditText(this).apply {
             hint = "Токен Hugging Face (hf_...)"
@@ -207,15 +251,10 @@ class MainActivity : Activity() {
         root.addView(statusCard)
 
         root.addView(space(18))
-        val note = text("WAN 2.2  ·  БЕСПЛАТНАЯ ГЕНЕРАЦИЯ\nНужен бесплатный токен Hugging Face с доступом Read. Без платного API; дневная квота зависит от Hugging Face.", 12f, muted)
-        note.gravity = Gravity.CENTER
-        note.setLineSpacing(dp(4).toFloat(), 1f)
-        root.addView(note)
-
         setContentView(ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setBackgroundColor(0xFF0B0D16.toInt())
+            setBackgroundColor(pageBackground)
             addView(root)
         })
     }
@@ -255,7 +294,8 @@ class MainActivity : Activity() {
                 runOnUiThread { status.text = "Загружаю фотографию в Hugging Face…" }
                 val imagePath = uploadImage(imageBytes, token)
                 runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
-                val eventId = submitGeneration(imagePath, text, imageBytes.size, token)
+                val durationSeconds = doubleArrayOf(2.5, 3.5, 5.0)[durationSpinner.selectedItemPosition.coerceIn(0, 2)]
+                val eventId = submitGeneration(imagePath, text, imageBytes.size, token, durationSeconds)
                 runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
                 val videoUrl = waitForVideo(eventId, token)
                 runOnUiThread { status.text = "Загружаю готовый MP4 с того же сервера…" }
@@ -348,7 +388,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int, token: String): String {
+    private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int, token: String, durationSeconds: Double): String {
         val file = JSONObject()
             .put("path", imagePath)
             .put("url", "${HF_SPACE_BASE}/gradio_api/file=$imagePath")
@@ -364,7 +404,7 @@ class MainActivity : Activity() {
             .put(promptText)                 // prompt
             .put(4)                          // steps
             .put(DEFAULT_NEGATIVE_PROMPT)    // negative_prompt
-            .put(2.5)                        // duration_seconds
+             .put(durationSeconds)              // duration_seconds
             .put(1.0)                        // guidance_scale
             .put(1.0)                        // guidance_scale_2
             .put(42)                         // seed
