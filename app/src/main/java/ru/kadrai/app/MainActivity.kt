@@ -261,8 +261,11 @@ class MainActivity : Activity() {
                         when (eventName) {
                             "complete" -> {
                                 val payload = JSONArray(raw)
+                                // Gradio Video may wrap its file in {video: FileData, subtitles: ...};
+                                // the second output is a plain File component and is a reliable fallback.
                                 val url = extractVideoUrl(payload.opt(0))
-                                return url ?: throw Exception("Генерация завершилась, но сервер не вернул ссылку на MP4.")
+                                    ?: extractVideoUrl(payload.opt(1))
+                                return url ?: throw Exception("Генерация завершилась, но сервер не вернул ссылку на MP4. Ответ: $raw")
                             }
                             "error" -> {
                                 val message = try {
@@ -295,14 +298,17 @@ class MainActivity : Activity() {
 
     private fun extractVideoUrl(value: Any?): String? {
         if (value is JSONObject) {
-            val url = value.optString("url")
-            if (url.startsWith("https://")) return url
-            if (url.startsWith("/")) return HF_SPACE_BASE + url
-            val path = value.optString("path")
-            if (path.isNotBlank() && path != "null") return "$HF_SPACE_BASE/gradio_api/file=$path"
+            // Gradio 6 VideoData: { video: { path, url, ... }, subtitles: null }
+            for (key in listOf("video", "path", "url", "value")) {
+                val nested = value.opt(key)
+                if (nested != null && nested !== JSONObject.NULL) {
+                    val found = extractVideoUrl(nested)
+                    if (found != null) return found
+                }
+            }
         }
         if (value is String) {
-            if (value.startsWith("https://")) return value
+            if (value.startsWith("https://") || value.startsWith("http://")) return value
             if (value.startsWith("/")) return "$HF_SPACE_BASE/gradio_api/file=$value"
         }
         return null
