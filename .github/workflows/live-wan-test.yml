@@ -16,11 +16,11 @@ jobs:
           python -m pip install --quiet pillow
           python - <<'PY'
           from PIL import Image
-          image = Image.new("RGB", (512, 512))
+          image = Image.new("RGB", (1024, 1024))
           pixels = image.load()
-          for y in range(512):
-              for x in range(512):
-                  pixels[x, y] = (int(30 + 180*x/512), int(60 + 120*y/512), 150)
+          for y in range(1024):
+              for x in range(1024):
+                  pixels[x, y] = (int(30 + 180*x/1024), int(60 + 120*y/1024), 150)
           image.save("/tmp/kadrai-test.jpg", "JPEG", quality=88)
           print("JPEG size:", __import__("os").path.getsize("/tmp/kadrai-test.jpg"))
           PY
