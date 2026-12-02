@@ -308,7 +308,7 @@ class MainActivity : Activity() {
             .build()
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/upload")
-            .header("User-Agent", "KadrAI-Android/1.2")
+            .header("User-Agent", "KadrAI-Android/1.4")
             .post(body)
             .build()
         httpClient.newCall(request).execute().use { response ->
@@ -331,36 +331,22 @@ class MainActivity : Activity() {
             .put("mime_type", "image/jpeg")
             .put("meta", JSONObject().put("_type", "gradio.FileData"))
 
-        // Dream Motion Pro API: exact order from its public Gradio UI inputs.
+        // Official Hugging Face Wan 2.2 Fast Space API.
+        // Input order is verified against a successful live generation test.
         val data = JSONArray()
-            .put(file)                       // first_image
-            .put(JSONObject.NULL)            // last_image
-            .put("Single Image")              // generation_mode
+            .put(file)                       // image
             .put(promptText)                 // prompt
-            .put("Cinematic")                 // motion_style
-            .put("Slow Push In")              // camera_motion
-            .put("Medium")                    // motion_strength
-            .put(true)                        // preserve_identity
-            .put(true)                        // enhance_prompt
-            .put("Auto (keep source ratio)")  // aspect_ratio
-            .put(3.5)                         // duration_seconds
-            .put(16)                          // output_fps
-            .put("Balanced")                  // quality_profile
-            .put(6)                           // steps
-            .put("")                          // use server's default negative prompt
-            .put(7)                           // video_quality
-            .put(42)                          // seed
-            .put(true)                        // randomize_seed
-            .put(1.0)                         // guidance_scale
-            .put(1.0)                         // guidance_scale_2
-            .put("UniPCMultistep")            // scheduler_name
-            .put(3.0)                         // flow_shift
-            .put(true)                        // safe_mode
-            .put(true)                        // show_preview
+            .put(6)                          // steps
+            .put(DEFAULT_NEGATIVE_PROMPT)    // negative_prompt
+            .put(3.5)                        // duration_seconds
+            .put(1.0)                        // guidance_scale
+            .put(1.0)                        // guidance_scale_2
+            .put(42)                         // seed
+            .put(true)                       // randomize_seed
 
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/call/generate_video")
-            .header("User-Agent", "KadrAI-Android/1.2")
+            .header("User-Agent", "KadrAI-Android/1.4")
             .post(JSONObject().put("data", data).toString()
                 .toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
@@ -377,7 +363,7 @@ class MainActivity : Activity() {
     private fun waitForVideo(eventId: String): String {
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/call/generate_video/$eventId")
-            .header("User-Agent", "KadrAI-Android/1.2")
+            .header("User-Agent", "KadrAI-Android/1.4")
             .header("Accept", "text/event-stream")
             .get()
             .build()
@@ -438,7 +424,7 @@ class MainActivity : Activity() {
     private fun downloadVideoToCache(videoUrl: String): File {
         val request = Request.Builder()
             .url(videoUrl)
-            .header("User-Agent", "KadrAI-Android/1.2")
+            .header("User-Agent", "KadrAI-Android/1.4")
             .get()
             .build()
         httpClient.newCall(request).execute().use { response ->
@@ -537,7 +523,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val HF_SPACE_BASE = "https://dream2589632147-dream-wan2-2-fp8da-aoti-preview-2.hf.space"
+        private const val HF_SPACE_BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
         private const val DEFAULT_NEGATIVE_PROMPT =
             "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, " +
             "最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, " +
