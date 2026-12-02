@@ -215,14 +215,14 @@ class MainActivity : Activity() {
             throw Exception("Не удалось прочитать фотографию.")
         }
         var sample = 1
-        while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
+        while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         var bitmap = contentResolver.openInputStream(uri).use {
             BitmapFactory.decodeStream(it, null, options)
         } ?: throw Exception("Не удалось открыть фотографию.")
         val maxSide = maxOf(bitmap.width, bitmap.height)
-        if (maxSide > 1024) {
-            val scale = 1024f / maxSide
+        if (maxSide > 512) {
+            val scale = 512f / maxSide
             val resized = Bitmap.createScaledBitmap(
                 bitmap,
                 (bitmap.width * scale).toInt().coerceAtLeast(1),
