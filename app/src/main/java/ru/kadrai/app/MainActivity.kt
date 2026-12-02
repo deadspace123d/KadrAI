@@ -384,7 +384,7 @@ class MainActivity : Activity() {
                         val reason = when (response.code) {
                             401 -> "Токен не принят (ошибка 401). Проверь его."
                             403 -> "Нет доступа к данным квоты (ошибка 403). Для токена нужно разрешение на чтение данных биллинга."
-                            else -> "Hugging Face вернул ошибку \${response.code}: \${body.take(500)}"
+                            else -> "Hugging Face вернул ошибку ${response.code}: ${body.take(500)}"
                         }
                         throw Exception(reason)
                     }
@@ -392,7 +392,7 @@ class MainActivity : Activity() {
                     val remainingSeconds = json.optDouble("current", Double.NaN)
                     val baseSeconds = json.optDouble("base", Double.NaN)
                     if (remainingSeconds.isNaN() || baseSeconds.isNaN()) {
-                        throw Exception("Получен неизвестный формат ответа квоты: \${body.take(500)}")
+                        throw Exception("Получен неизвестный формат ответа квоты: ${body.take(500)}")
                     }
                     val usedSeconds = (baseSeconds - remainingSeconds).coerceAtLeast(0.0)
                     val resetsAt = json.optString("resetsAt").takeIf { it.isNotBlank() && it != "null" }
@@ -400,7 +400,7 @@ class MainActivity : Activity() {
                     val runs = json.optJSONObject("runs")
                     val ru = java.util.Locale("ru", "RU")
                     fun number(value: Double, digits: Int): String =
-                        String.format(ru, "%.\${digits}f", value)
+                        String.format(ru, "%.${digits}f", value)
                     fun localTime(value: String, pattern: String): String = try {
                         java.time.Instant.parse(value)
                             .atZone(java.time.ZoneId.systemDefault())
