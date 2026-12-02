@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var prompt: EditText
     private lateinit var status: TextView
     private lateinit var generate: Button
+    private lateinit var quotaButton: Button
     private lateinit var hfTokenInput: EditText
     private lateinit var securePrefs: SharedPreferences
     private lateinit var durationSpinner: Spinner
@@ -296,6 +297,16 @@ class MainActivity : Activity() {
         }
         root.addView(tokenHelp)
 
+        quotaButton = Button(this).apply {
+            text = "Проверить остаток GPU-квоты"
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(themed(white))
+            background = panel(0xFF24283A.toInt(), 14f)
+            setOnClickListener { checkZeroGpuQuota() }
+        }
+        root.addView(quotaButton, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) })
+
         root.addView(space(18))
         generate = Button(this).apply {
             text = "✦   Создать видео"
@@ -347,6 +358,58 @@ class MainActivity : Activity() {
             } catch (_: Exception) {}
             preview.setImageURI(it)
             status.text = "Фото выбрано. Теперь напиши сценарий."
+        }
+    }
+
+    private fun checkZeroGpuQuota() {
+        val token = hfTokenInput.text.toString().trim()
+        if (!token.startsWith("hf_")) {
+            status.text = "Сначала добавь Hugging Face-токен."
+            return
+        }
+        securePrefs.edit().putString("hf_token", token).apply()
+        quotaButton.isEnabled = false
+        status.text = "Проверяю квоту ZeroGPU в аккаунте Hugging Face…"
+        worker.execute {
+            try {
+                val request = Request.Builder()
+                    .url("https://huggingface.co/api/spaces/zero-gpu/quota")
+                    .header("Authorization", "Bearer $token")
+                    .header("User-Agent", "KadrAI-Android/1.10")
+                    .get()
+                    .build()
+                httpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val reason = when (response.code) {
+                            401 -> "Токен не принят (HTTP 401). Проверь его."
+                            403 -> "У токена нет разрешения на чтение данных биллинга (HTTP 403). Нужен fine-grained токен с правом Billing → Read billing usage and payment method status."
+                            else -> "Hugging Face вернул HTTP ${response.code}: ${body.take(500)}"
+                        }
+                        throw Exception(reason)
+                    }
+                    val json = JSONObject(body)
+                    val remaining = json.optDouble("remaining", Double.NaN)
+                    val base = json.optDouble("base", Double.NaN)
+                    if (remaining.isNaN() || base.isNaN()) {
+                        throw Exception("Hugging Face вернул неожиданный ответ квоты: ${body.take(500)}")
+                    }
+                    val resetsAt = json.optString("resets_at").takeIf { it.isNotBlank() && it != "null" }
+                    val remainingMinutes = remaining / 60.0
+                    val baseMinutes = base / 60.0
+                    val message = buildString {
+                        append("Остаток ZeroGPU: %.1f мин из %.1f мин.".format(java.util.Locale.US, remainingMinutes, baseMinutes))
+                        if (resetsAt != null) append("\\nСброс квоты: ").append(resetsAt)
+                        else append("\\nВремя следующего сброса пока не указано.")
+                        append("\\n\\nЭто точные данные аккаунта. Если остаток есть, причина SSE event=error не в исчерпании базовой квоты.")
+                    }
+                    runOnUiThread { status.text = message }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Не удалось проверить квоту: ${e.message ?: e.toString()}" }
+            } finally {
+                runOnUiThread { quotaButton.isEnabled = true }
+            }
         }
     }
 
@@ -472,7 +535,7 @@ class MainActivity : Activity() {
             .build()
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/upload")
-            .header("User-Agent", "KadrAI-Android/1.9")
+            .header("User-Agent", "KadrAI-Android/1.11")
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
@@ -578,7 +641,7 @@ class MainActivity : Activity() {
                             "error" -> {
                                 val parsed = try { JSONTokener(raw).nextValue() } catch (_: Exception) { raw }
                                 val message = when (parsed) {
-                                    null, JSONObject.NULL -> "ZeroGPU завершил генерацию с пустой ошибкой. Возможно, временно закончилась бесплатная GPU-квота или сервер перегружен."
+                                    null, JSONObject.NULL -> "Сервер завершил генерацию без описания причины. Это НЕ подтверждает исчерпание квоты: проверь остаток кнопкой «Проверить остаток GPU-квоты». Возможны сбой модели, перегрузка GPU или ошибка Space."
                                     is JSONObject -> parsed.optString("message").takeIf { v -> v.isNotBlank() && v != "null" }
                                         ?: parsed.optString("error").takeIf { v -> v.isNotBlank() && v != "null" }
                                         ?: "Wan 2.2 отклонил задачу без подробностей."
