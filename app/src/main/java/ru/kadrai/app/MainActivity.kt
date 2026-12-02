@@ -268,11 +268,24 @@ class MainActivity : Activity() {
                                 return url ?: throw Exception("Генерация завершилась, но сервер не вернул ссылку на MP4. Ответ: $raw")
                             }
                             "error" -> {
-                                val message = try {
-                                    val parsed = JSONTokener(raw).nextValue()
-                                    if (parsed is String) parsed else parsed.toString()
-                                } catch (_: Exception) { raw }
-                                throw Exception("Ошибка модели: $message")
+                                val parsed = try {
+                                    JSONTokener(raw).nextValue()
+                                } catch (_: Exception) {
+                                    raw
+                                }
+                                val message = when (parsed) {
+                                    null, JSONObject.NULL -> "Сервер Wan 2.2 вернул пустое описание ошибки. Возможно, бесплатный GPU временно перегружен или задача прервалась. Подожди немного и попробуй ещё раз."
+                                    is JSONObject -> parsed.optString("message")
+                                        .takeIf { it.isNotBlank() && it != "null" }
+                                        ?: parsed.optString("error")
+                                            .takeIf { it.isNotBlank() && it != "null" }
+                                        ?: "Сервер Wan 2.2 отклонил задачу без подробностей. Попробуй повторить позже."
+                                    is String -> parsed.takeIf { it.isNotBlank() && it != "null" }
+                                        ?: "Сервер Wan 2.2 вернул пустую ошибку. Попробуй повторить позже."
+                                    else -> parsed.toString().takeIf { it.isNotBlank() && it != "null" }
+                                        ?: "Сервер Wan 2.2 вернул пустую ошибку. Попробуй повторить позже."
+                                }
+                                throw Exception(message)
                             }
                             "generating" -> runOnUiThread {
                                 status.text = "Wan 2.2 генерирует видео. Это может занять несколько минут…"
