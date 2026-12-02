@@ -1,9 +1,7 @@
 package ru.kadrai.app
 
 import android.app.Activity
-import android.app.DownloadManager
 import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -476,17 +474,6 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             Toast.makeText(this, "Не удалось сохранить MP4: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun openConnection(address: String): HttpURLConnection =
-        (URL(address).openConnection() as HttpURLConnection).apply {
-            useCaches = false
-            setRequestProperty("User-Agent", "KadrAI-Android/1.1")
-        }
-
-    private fun readBody(connection: HttpURLConnection, code: Int): String {
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
     }
 
     override fun onDestroy() {
