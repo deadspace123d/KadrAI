@@ -33,7 +33,8 @@ jobs:
           draw.ellipse((300, 145, 325, 170), fill=(20, 20, 20))
           draw.arc((220, 180, 310, 260), 10, 170, fill=(50, 20, 20), width=5)
           image = image.filter(ImageFilter.GaussianBlur(0.35))
-          image.save("/tmp/kadrai-test.jpg", "JPEG", quality=88)
+          image = image.resize((256, 192), Image.Resampling.LANCZOS)
+          image.save("/tmp/kadrai-test.jpg", "JPEG", quality=72)
           print("JPEG size:", __import__("os").path.getsize("/tmp/kadrai-test.jpg"))
           PY
       - name: Run generation with the exact Android request shape
