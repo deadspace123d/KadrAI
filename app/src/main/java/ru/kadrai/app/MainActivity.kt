@@ -401,7 +401,7 @@ class MainActivity : Activity() {
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw Exception("Не удалось скачать MP4 с GPU-копии (HTTP ${response.code}).")
             val body = response.body ?: throw Exception("Сервер вернул пустой MP4.")
-            if (body.contentLength() in 1..9_999) throw Exception("Сервер вернул слишком маленький MP4.")
+            if (body.contentLength() in 1L..9_999L) throw Exception("Сервер вернул слишком маленький MP4.")
             val file = File(cacheDir, "kadrai_video_${System.currentTimeMillis()}.mp4")
             body.byteStream().use { input -> FileOutputStream(file).use { output -> input.copyTo(output) } }
             if (file.length() < 10_000) {
