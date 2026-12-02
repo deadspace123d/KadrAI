@@ -16,11 +16,23 @@ jobs:
           python -m pip install --quiet pillow
           python - <<'PY'
           from PIL import Image
+          import random
+          from PIL import ImageDraw, ImageFilter
+          random.seed(17)
           image = Image.new("RGB", (578, 434))
           pixels = image.load()
           for y in range(434):
               for x in range(578):
-                  pixels[x, y] = (int(30 + 180*x/578), int(60 + 120*y/434), 150)
+                  n = random.randrange(-24, 25)
+                  pixels[x, y] = (max(0,min(255,int(55 + 90*x/578)+n)),
+                                  max(0,min(255,int(75 + 80*y/434)+n)),
+                                  max(0,min(255,105+n)))
+          draw = ImageDraw.Draw(image)
+          draw.ellipse((140, 45, 390, 390), fill=(178, 126, 91), outline=(70, 50, 40), width=5)
+          draw.ellipse((205, 145, 230, 170), fill=(20, 20, 20))
+          draw.ellipse((300, 145, 325, 170), fill=(20, 20, 20))
+          draw.arc((220, 180, 310, 260), 10, 170, fill=(50, 20, 20), width=5)
+          image = image.filter(ImageFilter.GaussianBlur(0.35))
           image.save("/tmp/kadrai-test.jpg", "JPEG", quality=88)
           print("JPEG size:", __import__("os").path.getsize("/tmp/kadrai-test.jpg"))
           PY
