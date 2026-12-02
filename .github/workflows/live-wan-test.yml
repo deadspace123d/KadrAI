@@ -124,3 +124,108 @@ jobs:
                   raise RuntimeError("Replica changed within pinned session: " + repr(replicas))
               print(f"PASS: backup Space generated and downloaded MP4 ({len(video.content)} bytes); replicas={replicas}")
           PY
+
+  official-fast-generation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install test dependencies
+        run: python -m pip install --quiet "httpx[http2]" pillow
+      - name: Test official Wan 2.2 Fast Space over one HTTP/2 session
+        env:
+          HF_SPACE_BASE: https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space
+        run: |
+          python - <<'PY'
+          import json, os
+          from io import BytesIO
+          from PIL import Image, ImageDraw
+          import httpx
+
+          base = os.environ["HF_SPACE_BASE"].rstrip("/")
+          image = Image.new("RGB", (512, 384), (86, 108, 132))
+          draw = ImageDraw.Draw(image)
+          draw.ellipse((140, 25, 372, 380), fill=(178, 126, 91), outline=(55, 39, 31), width=7)
+          draw.ellipse((205, 135, 230, 160), fill=(20, 18, 17))
+          draw.ellipse((286, 135, 311, 160), fill=(20, 18, 17))
+          draw.arc((215, 165, 305, 255), 10, 170, fill=(55, 24, 20), width=8)
+          buf = BytesIO()
+          image.save(buf, format="JPEG", quality=88)
+          image_bytes = buf.getvalue()
+          headers = {"User-Agent": "KadrAI-Android/1.3"}
+          limits = httpx.Limits(max_connections=1, max_keepalive_connections=1, keepalive_expiry=600)
+          timeout = httpx.Timeout(1500, connect=30, read=1500, write=120)
+          with httpx.Client(http2=True, limits=limits, timeout=timeout, follow_redirects=True, headers=headers) as client:
+              def note(label, response):
+                  replica = response.headers.get("x-proxied-replica", "not-exposed")
+                  print(f"{label}: HTTP {response.status_code}, {response.http_version}, replica={replica}")
+                  if response.http_version != "HTTP/2":
+                      raise RuntimeError(f"{label} did not negotiate HTTP/2")
+                  return replica
+
+              upload = client.post(base + "/gradio_api/upload",
+                  files={"files": ("kadrai.jpg", image_bytes, "image/jpeg")})
+              replicas = [note("UPLOAD", upload)]
+              upload.raise_for_status()
+              image_path = upload.json()[0]
+              file_data = {"path": image_path, "url": base + "/gradio_api/file=" + image_path,
+                           "orig_name": "kadrai.jpg", "size": len(image_bytes),
+                           "mime_type": "image/jpeg", "meta": {"_type": "gradio.FileData"}}
+              negative = ("色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, "
+                          "最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, "
+                          "画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, "
+                          "杂乱的背景, 三条腿, 背景人很多, 倒着走")
+              data = [file_data, "A gentle cinematic camera push-in, subtle movement in the clouds",
+                      6, negative, 3.5, 1.0, 1.0, 42, True]
+              accepted = client.post(base + "/gradio_api/call/generate_video", json={"data": data})
+              replicas.append(note("SUBMIT", accepted))
+              accepted.raise_for_status()
+              event_id = accepted.json()["event_id"]
+              result = None
+              with client.stream("GET", base + "/gradio_api/call/generate_video/" + event_id,
+                                 headers={"Accept": "text/event-stream"}) as stream:
+                  replicas.append(note("SSE", stream))
+                  stream.raise_for_status()
+                  event, lines = "message", []
+                  for line in stream.iter_lines():
+                      if not line:
+                          raw = "\n".join(lines)
+                          print("SSE EVENT:", event, raw[:2000], flush=True)
+                          if event == "error":
+                              raise RuntimeError("Official Wan returned SSE error: " + repr(raw))
+                          if event == "complete":
+                              result = json.loads(raw)
+                              break
+                          event, lines = "message", []
+                      elif line.startswith("event:"):
+                          event = line.split(":", 1)[1].strip()
+                      elif line.startswith("data:"):
+                          lines.append(line.split(":", 1)[1].strip())
+              if result is None:
+                  raise RuntimeError("No complete SSE event received")
+              def find_url(obj):
+                  if isinstance(obj, dict):
+                      for key in ("video", "path", "url", "value"):
+                          if key in obj:
+                              found = find_url(obj[key])
+                              if found: return found
+                  elif isinstance(obj, list):
+                      for item in obj:
+                          found = find_url(item)
+                          if found: return found
+                  elif isinstance(obj, str):
+                      if obj.startswith(("https://", "http://")): return obj
+                      if obj.startswith("/"): return base + "/gradio_api/file=" + obj
+                  return None
+              video_url = find_url(result)
+              if not video_url:
+                  raise RuntimeError("No MP4 URL in completion payload")
+              video = client.get(video_url)
+              replicas.append(note("VIDEO", video))
+              video.raise_for_status()
+              if len(video.content) < 10000:
+                  raise RuntimeError(f"MP4 too small: {len(video.content)} bytes")
+              visible = [r for r in replicas if r != "not-exposed"]
+              if visible and len(set(visible)) != 1:
+                  raise RuntimeError("Replica changed within pinned session: " + repr(replicas))
+              print(f"PASS: official Wan Fast generated and downloaded MP4 ({len(video.content)} bytes); replicas={replicas}")
+          PY
