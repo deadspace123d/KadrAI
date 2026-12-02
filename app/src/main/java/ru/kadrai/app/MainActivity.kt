@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
 import android.widget.*
@@ -65,6 +66,7 @@ class MainActivity : Activity() {
         root.addView(heading("Replicate API token"))
         token = EditText(this).apply {
             hint = "r8_…"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine()
         }
         root.addView(token)
