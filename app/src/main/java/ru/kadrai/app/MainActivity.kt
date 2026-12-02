@@ -410,7 +410,7 @@ class MainActivity : Activity() {
             .build()
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/upload")
-            .header("User-Agent", "KadrAI-Android/1.7")
+            .header("User-Agent", "KadrAI-Android/1.9")
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
@@ -434,22 +434,37 @@ class MainActivity : Activity() {
             .put("mime_type", "image/jpeg")
             .put("meta", JSONObject().put("_type", "gradio.FileData"))
 
-        // Official Hugging Face Wan 2.2 Fast Space API.
-        // Input order is verified against a successful live generation test.
+        // Backup Wan 2.2 Space: its 24-input API was verified by a successful
+        // live upload -> generation -> SSE -> MP4 download test.
         val data = JSONArray()
             .put(file)                       // image
-            .put(buildStableMotionPrompt(promptText)) // prompt with temporal-stability guidance
-            .put(6)                          // steps: quality-oriented setting
-            .put(DEFAULT_NEGATIVE_PROMPT)    // negative_prompt
-            .put(durationSeconds)              // duration_seconds
-            .put(1.0)                        // guidance_scale
-            .put(1.0)                        // guidance_scale_2
-            .put(42)                         // seed
-            .put(true)                       // randomize_seed
+            .put(JSONObject.NULL)            // optional mask
+            .put("Single Image")             // input mode
+            .put(buildStableMotionPrompt(promptText))
+            .put("Cinematic")                // style
+            .put("Slow Push In")             // camera movement
+            .put("Medium")                    // motion strength
+            .put(true)
+            .put(true)
+            .put("Auto (keep source ratio)")
+            .put(durationSeconds)             // duration
+            .put(16)                          // inference steps
+            .put("Balanced")
+            .put(6)
+            .put("")                          // optional extra prompt
+            .put(7)
+            .put(42)
+            .put(true)
+            .put(1.0)
+            .put(1.0)
+            .put("UniPCMultistep")
+            .put(3.0)
+            .put(true)
+            .put(true)
 
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/call/generate_video")
-            .header("User-Agent", "KadrAI-Android/1.5")
+            .header("User-Agent", "KadrAI-Android/1.9")
             .header("Authorization", "Bearer $token")
             .post(JSONObject().put("data", data).toString()
                 .toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -467,7 +482,7 @@ class MainActivity : Activity() {
     private fun waitForVideo(eventId: String, token: String): String {
         val request = Request.Builder()
             .url("${HF_SPACE_BASE}/gradio_api/call/generate_video/$eventId")
-            .header("User-Agent", "KadrAI-Android/1.5")
+            .header("User-Agent", "KadrAI-Android/1.9")
             .header("Authorization", "Bearer $token")
             .header("Accept", "text/event-stream")
             .get()
@@ -529,7 +544,7 @@ class MainActivity : Activity() {
     private fun downloadVideoToCache(videoUrl: String, token: String): File {
         val request = Request.Builder()
             .url(videoUrl)
-            .header("User-Agent", "KadrAI-Android/1.5")
+            .header("User-Agent", "KadrAI-Android/1.9")
             .header("Authorization", "Bearer $token")
             .get()
             .build()
@@ -629,7 +644,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val HF_SPACE_BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
+        private const val HF_SPACE_BASE = "https://dream2589632147-dream-wan2-2-fp8da-aoti-preview-2.hf.space"
         private const val DEFAULT_NEGATIVE_PROMPT =
             "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, " +
             "最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, " +
