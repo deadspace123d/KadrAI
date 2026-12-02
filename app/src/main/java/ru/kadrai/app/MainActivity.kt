@@ -93,7 +93,7 @@ class MainActivity : Activity() {
                 if (secret.isNotEmpty()) conn.setRequestProperty("Authorization", if (secret.startsWith("Bearer ")) secret else "Bearer $secret")
                 DataOutputStream(conn.outputStream).use { out ->
                     out.writeBytes("--$boundary\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n$text\r\n")
-                    out.writeBytes("--$boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"photo.jpg\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                    out.writeBytes("--$boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"photo\"\r\nContent-Type: $mimeType\r\n\r\n")
                     contentResolver.openInputStream(image)!!.use { it.copyTo(out) }
                     out.writeBytes("\r\n--$boundary--\r\n")
                 }
