@@ -747,7 +747,7 @@ class MainActivity : Activity() {
     private fun downloadVideoToCache(videoUrl: String, token: String): File {
         val request = Request.Builder()
             .url(videoUrl)
-            .header("User-Agent", "KadrAI-Android/1.13")
+            .header("User-Agent", "KadrAI-Android/1.14")
             .header("Authorization", "Bearer $token")
             .get()
             .build()
