@@ -188,7 +188,23 @@ class MainActivity : Activity() {
         root.addView(space(8))
         val durationLabels = arrayOf("2,5 секунды", "3,5 секунды", "5 секунд")
         durationSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, durationLabels)
+            adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, durationLabels) {
+                override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                    return (super.getView(position, convertView, parent) as TextView).apply {
+                        setTextColor(themed(white))
+                        textSize = 14f
+                        setPadding(dp(16), dp(8), dp(16), dp(8))
+                    }
+                }
+                override fun getDropDownView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                    return (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                        setTextColor(themed(white))
+                        setBackgroundColor(themed(0xFF171A28.toInt()))
+                        textSize = 14f
+                        setPadding(dp(16), dp(12), dp(16), dp(12))
+                    }
+                }
+            }.also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             setSelection(settingsPrefs.getInt("duration_index", 0).coerceIn(0, 2))
             background = panel(0xFF171A28.toInt(), 16f, 0xFF30344B.toInt())
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
