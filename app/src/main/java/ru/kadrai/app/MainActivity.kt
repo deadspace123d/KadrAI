@@ -191,7 +191,7 @@ class MainActivity : Activity() {
                 runOnUiThread { status.text = "Загружаю фотографию в Hugging Face…" }
                 val imagePath = uploadImage(imageBytes)
                 runOnUiThread { status.text = "Фото загружено. Ставлю задачу в очередь Wan 2.2…" }
-                val eventId = submitGeneration(imagePath, text)
+                val eventId = submitGeneration(imagePath, text, imageBytes.size)
                 runOnUiThread { status.text = "Задача принята. Ожидаю свободный GPU…" }
                 val videoUrl = waitForVideo(eventId)
                 runOnUiThread {
@@ -276,12 +276,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun submitGeneration(imagePath: String, promptText: String): String {
+    private fun submitGeneration(imagePath: String, promptText: String, imageSize: Int): String {
         val file = JSONObject()
             .put("path", imagePath)
             .put("url", "$HF_SPACE_BASE/gradio_api/file=$imagePath")
             .put("orig_name", "kadrai.jpg")
-            .put("size", JSONObject.NULL)
+            .put("size", imageSize)
             .put("mime_type", "image/jpeg")
             .put("meta", JSONObject().put("_type", "gradio.FileData"))
 
