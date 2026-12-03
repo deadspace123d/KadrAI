@@ -194,6 +194,87 @@ class MainActivity : Activity() {
         root.addView(space(18))
         root.addView(text("Оживи свои фотографии", 23f, white, true))
 
+        // Model picker is always available on the main screen. Only end-to-end verified
+        // free providers are selectable; experimental providers are shown as pending.
+        val modelName = settingsPrefs.getString("model_name_wan22", "Wan 2.2 Fast").orEmpty()
+        val modelButton = Button(this).apply {
+            isAllCaps = false
+            textSize = 14f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(themed(white))
+            background = panel(0xFF24203D.toInt(), 18f, 0xFF343052.toInt())
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            text = "✦   ${modelName}   ▾"
+            contentDescription = "Выбрать или переименовать нейросеть"
+        }
+        modelButton.setOnClickListener {
+            modelButton.animate().scaleX(0.985f).scaleY(0.985f).setDuration(80).withEndAction {
+                modelButton.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+            }.start()
+            val chooser = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(8), dp(18), dp(8))
+            }
+            val activeCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(15), dp(14), dp(15), dp(14))
+                background = panel(0xFF24203D.toInt(), 18f, 0xFF9C8CFF.toInt())
+            }
+            activeCard.addView(text("✦   ${settingsPrefs.getString("model_name_wan22", "Wan 2.2 Fast")}", 17f, white, true))
+            activeCard.addView(space(6))
+            activeCard.addView(text("Проверенная модель · бесплатная очередь Hugging Face", 12f, muted))
+            activeCard.addView(space(8))
+            activeCard.addView(text("Активна. Генерация использует официальный Wan 2.2 Fast Space.", 12f, 0xFFB9AEFF.toInt()))
+            chooser.addView(activeCard)
+            chooser.addView(space(14))
+            chooser.addView(text("СЛЕДУЮЩИЕ КАНДИДАТЫ", 11f, muted, true))
+            chooser.addView(space(7))
+            val candidates = listOf(
+                "LTX-Video" to "Ищем бесплатный сервер и проверяем image-to-video",
+                "CogVideoX" to "Проверяем доступность GPU и API генерации",
+                "HunyuanVideo" to "Проверяем требования к памяти и бесплатный хостинг"
+            )
+            candidates.forEach { (name, detail) ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(13), dp(11), dp(13), dp(11))
+                    background = panel(0xFF171A28.toInt(), 14f)
+                    alpha = 0.72f
+                }
+                row.addView(text(name, 14f, white, true))
+                row.addView(space(4))
+                row.addView(text("Проверяется · $detail", 11f, muted))
+                chooser.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+            }
+            chooser.addView(text("Непроверенные модели не включаются в генерацию, чтобы приложение не отправляло запросы на неработающие серверы.", 11f, muted))
+            android.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle("Нейросеть для генерации")
+                .setView(chooser)
+                .setNeutralButton("Переименовать") { _, _ ->
+                    val editor = EditText(this@MainActivity).apply {
+                        setSingleLine(true)
+                        setText(settingsPrefs.getString("model_name_wan22", "Wan 2.2 Fast"))
+                        setSelection(text.length)
+                        hint = "Название нейросети"
+                    }
+                    android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Своё название")
+                        .setView(editor)
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("Сохранить") { _, _ ->
+                            val customName = editor.text.toString().trim().take(32)
+                            if (customName.isNotEmpty()) {
+                                settingsPrefs.edit().putString("model_name_wan22", customName).apply()
+                                modelButton.text = "✦   $customName   ▾"
+                            }
+                        }
+                        .show()
+                }
+                .setPositiveButton("Готово", null)
+                .show()
+        }
+        root.addView(modelButton, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
+
         root.addView(space(22))
         val previewCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -347,6 +428,9 @@ class MainActivity : Activity() {
             setBackgroundColor(pageBackground)
             addView(root)
         })
+        root.alpha = 0f
+        root.translationY = dp(12).toFloat()
+        root.animate().alpha(1f).translationY(0f).setDuration(320).start()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -460,23 +544,11 @@ class MainActivity : Activity() {
                 // Match the 512px input ceiling used by the passing live Wan 2.2 Fast test.
                 // Smaller inputs reduce free-GPU memory pressure and avoid failures on ordinary photos.
                 val imageBytes = imageAsJpegBytes(image, 512)
-                val videoFile = try {
-                    runGenerationSession(HF_SPACE_BASE, false, imageBytes, text, token, durationSeconds)
-                } catch (backupError: Exception) {
-                    if (backupError.message.orEmpty().contains("HTTP 401") ||
-                        backupError.message.orEmpty().contains("HTTP 403")) throw backupError
-                    runOnUiThread {
-                        status.text = "Резервная Space не ответила. Переключаюсь на официальную Wan 2.2 Fast…"
-                    }
-                    try {
-                        runGenerationSession(HF_FAST_SPACE_BASE, true, imageBytes, text, token, durationSeconds)
-                    } catch (fastError: Exception) {
-                        throw Exception(
-                            "Не сработали оба сервера. Резервная Space: ${backupError.message ?: backupError}. " +
-                            "Официальная Wan 2.2 Fast: ${fastError.message ?: fastError}"
-                        )
-                    }
-                }
+                // Use the official Wan 2.2 Fast Space: the latest end-to-end
+                // CI generation test passed there. The former backup Space failed live tests.
+                val videoFile = runGenerationSession(
+                    HF_FAST_SPACE_BASE, true, imageBytes, text, token, durationSeconds
+                )
                 runOnUiThread {
                     generate.isEnabled = true
                     status.text = "Видео готово! Можно посмотреть или сохранить MP4."
@@ -530,7 +602,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildStableMotionPrompt(userPrompt: String): String {
-        val stability = "Preserve the exact identity, appearance, proportions and structure of the original subject and scene throughout the entire video. Keep faces, hands, clothing, objects and background consistent from frame to frame. Use only subtle, physically plausible motion. Keep the camera stable unless camera movement is explicitly requested. No morphing, melting, warping, wobbling or unintended changes."
+        val stability = "Preserve the exact identity and continuity of every person and every object from the input image for the entire video. Any object visible in the first frame must remain the same object with the same shape, color, material, size and details in every frame; never replace, transform, duplicate, remove or reinterpret it. Keep held objects firmly consistent in the same hands and preserve their contact and position unless the prompt explicitly asks to move them. Preserve faces, hands, clothing, body proportions and background. Animate only the requested action with subtle physically plausible motion. Keep the camera stable unless camera movement is explicitly requested. No morphing, melting, warping, wobbling, flicker or unintended changes."
         return "$userPrompt. $stability"
     }
 
@@ -855,7 +927,6 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val HF_SPACE_BASE = "https://dream2589632147-dream-wan2-2-fp8da-aoti-preview-2.hf.space"
         private const val HF_FAST_SPACE_BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
         private const val DEFAULT_NEGATIVE_PROMPT =
             "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, " +
