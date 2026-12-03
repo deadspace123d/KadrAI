@@ -20,7 +20,7 @@ jobs:
       - name: Check public Gradio API (non-blocking)
         continue-on-error: true
         env:
-          HF_SPACE_BASE: https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space
+          HF_SPACE_BASE: https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space
         run: |
           for attempt in 1 2 3 4 5; do
             if curl --connect-timeout 15 --max-time 45 -fsS "$HF_SPACE_BASE/gradio_api/info" -o /tmp/gradio-info.json; then
