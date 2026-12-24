@@ -48,7 +48,7 @@ class AgentService : Service() {
         handler.removeCallbacks(retry)
         if (wakeLock?.isHeld == false) wakeLock?.acquire()
         recognizer?.destroy()
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) { stopSelf(); return }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { active = false; running = false; stopSelf(); return }
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { r ->
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -70,6 +70,7 @@ class AgentService : Service() {
                         val command = wake.replaceFirst(phrase, "").trim(' ', ',', '.', '!')
                         if (command.isNotEmpty()) executeCommand(command) else {
                             commandMode = true
+                            handler.removeCallbacks(commandTimeout)
                             handler.postDelayed(commandTimeout, 10000)
                             getSystemService(NotificationManager::class.java).notify(2, Notification.Builder(this@AgentService, "jarvis_agent").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS").setContentText("Слушаю команду").build())
                         }
