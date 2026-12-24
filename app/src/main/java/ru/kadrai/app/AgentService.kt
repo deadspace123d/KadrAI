@@ -121,7 +121,16 @@ class AgentService : Service() {
             command.contains("открой wi-fi") || command.contains("открой вайфай") -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
             command.contains("открой bluetooth") || command.contains("открой блютуз") -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             command.contains("открой камеру") -> open(Intent("android.media.action.IMAGE_CAPTURE"))
-            command.contains("который час") || command.contains("сколько времени") -> speak(java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date()))
+            command.contains("который час") || command.contains("сколько времени") -> speak("Сейчас " + java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date()))
+            command.contains("какая дата") || command.contains("какое сегодня число") || command.contains("сегодняшняя дата") -> speak(java.text.SimpleDateFormat("d MMMM yyyy года", Locale.forLanguageTag("ru-RU")).format(java.util.Date()))
+            command.contains("заряд батареи") || command.contains("сколько батареи") || command.contains("уровень заряда") -> {
+                val battery = (getSystemService(BATTERY_SERVICE) as android.os.BatteryManager)
+                    .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                speak(if (battery in 0..100) "Заряд батареи $battery процентов" else "Не удалось определить заряд батареи")
+            }
+            command.contains("помощь") || command.contains("что ты умеешь") || command.contains("список команд") -> speak("Я умею открывать настройки, Wi-Fi, Bluetooth, камеру, YouTube и браузер. Могу сообщить время, дату и заряд батареи, а также выполнить поиск в интернете.")
+            command.contains("открой youtube") || command.contains("открой ютуб") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+            command.contains("открой браузер") || command.contains("открой интернет") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
             command.contains("поиск") -> {
                 val query = raw.replace(Regex("(?iu)^.*?поиск"), "").trim()
                 if (query.isNotEmpty()) open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
