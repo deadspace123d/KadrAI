@@ -55,6 +55,10 @@ class MainActivity : Activity() {
         toggle.text = if (AgentService.running) "Выключить агента" else "Включить агента"
     }
 
+    private fun refreshToggleOnly() {
+        toggle.text = if (AgentService.running) "Выключить агента" else "Включить агента"
+    }
+
     private fun enable() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -69,7 +73,15 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1) enable()
+        if (requestCode == 1) {
+            val audioGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (audioGranted) {
+                enable()
+            } else {
+                status.text = "Для работы JARVIS нужен доступ к микрофону"
+                refreshToggleOnly()
+            }
+        }
     }
 
     override fun onDestroy() { unregisterReceiver(receiver); super.onDestroy() }
