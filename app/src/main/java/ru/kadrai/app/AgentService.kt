@@ -27,8 +27,7 @@ class AgentService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, AgentService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS активен").setContentText("Агент включён вручную").addAction(Notification.Action.Builder(null, "Выключить", stop).build()).build()
         startForeground(1, notification)
-        active = true
-        listen()
+        if (!active) { active = true; listen() }
         return START_NOT_STICKY
     }
     private fun listen() {
@@ -58,6 +57,7 @@ class AgentService : Service() {
     }
     override fun onDestroy() {
         active = false
+        sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
         handler.removeCallbacksAndMessages(null)
         recognizer?.cancel()
         recognizer?.destroy()
