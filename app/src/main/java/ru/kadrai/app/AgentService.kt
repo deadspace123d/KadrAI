@@ -131,6 +131,14 @@ class AgentService : Service() {
             command.contains("помощь") || command.contains("что ты умеешь") || command.contains("список команд") -> speak("Я умею открывать настройки, Wi-Fi, Bluetooth, камеру, YouTube и браузер. Могу сообщить время, дату и заряд батареи, а также выполнить поиск в интернете.")
             command.contains("открой youtube") || command.contains("открой ютуб") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
             command.contains("открой браузер") || command.contains("открой интернет") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+            command.contains("громче") || command.contains("увеличь громкость") -> {
+                (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
+                    .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+            }
+            command.contains("тише") || command.contains("уменьши громкость") -> {
+                (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
+                    .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+            }
             command.contains("поиск") -> {
                 val query = raw.replace(Regex("(?iu)^.*?поиск"), "").trim()
                 if (query.isNotEmpty()) open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
