@@ -262,9 +262,19 @@ class AgentService : Service() {
     }
 
     private fun processAiResponse(raw: String) {
-        val result = runCatching { org.json.JSONObject(raw.trim()) }.getOrNull()
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val jsonText = if (cleaned.startsWith("{")) cleaned else {
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+        }
+        val result = runCatching { org.json.JSONObject(jsonText) }.getOrNull()
         if (result == null) {
-            speak(raw)
+            speak(raw.trim())
             return
         }
         val say = result.optString("say").ifBlank { "Готово." }
