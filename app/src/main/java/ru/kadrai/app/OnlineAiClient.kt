@@ -56,7 +56,9 @@ object OnlineAiClient {
         }
 
         val messageArray = JSONArray()
-        messages.takeLast(16).forEach { message ->
+        val systemMessage = messages.firstOrNull { it.role == "system" }
+        val recentMessages = messages.filter { it.role != "system" }.takeLast(15)
+        (listOfNotNull(systemMessage) + recentMessages).forEach { message ->
             if (message.role !in setOf("system", "user", "assistant")) return@forEach
             messageArray.put(
                 JSONObject()
