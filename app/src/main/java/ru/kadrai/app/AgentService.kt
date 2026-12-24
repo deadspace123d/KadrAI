@@ -128,7 +128,7 @@ class AgentService : Service() {
                     .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 speak(if (battery in 0..100) "Заряд батареи $battery процентов" else "Не удалось определить заряд батареи")
             }
-            command.contains("помощь") || command.contains("что ты умеешь") || command.contains("список команд") -> speak("Я умею открывать настройки, Wi-Fi, Bluetooth, камеру, YouTube и браузер. Могу сообщить время, дату и заряд батареи, а также выполнить поиск в интернете.")
+            command.contains("помощь") || command.contains("что ты умеешь") || command.contains("список команд") -> speak("Я умею открывать настройки, Wi-Fi, Bluetooth, камеру, YouTube и браузер; сообщать время, дату и заряд батареи; управлять громкостью и искать информацию в интернете.")
             command.contains("открой youtube") || command.contains("открой ютуб") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
             command.contains("открой браузер") || command.contains("открой интернет") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
             command.contains("громче") || command.contains("увеличь громкость") -> {
