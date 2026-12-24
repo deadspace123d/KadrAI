@@ -308,6 +308,10 @@ class AgentService : Service() {
                 return
             }
             "web_search" -> {
+                if (!AiConfigStore.isOnlineEnabled(this)) {
+                    speak("Для поиска в интернете сначала включи онлайн-режим.")
+                    return
+                }
                 val query = result.optString("query").trim()
                 if (query.isBlank()) {
                     speak("Уточни, что именно найти.")
