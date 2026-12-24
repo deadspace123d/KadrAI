@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -18,12 +21,14 @@ import android.os.Looper
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private var agentEnabled = false
+    private val stateReceiver = object : BroadcastReceiver() { override fun onReceive(context: Context?, intent: Intent?) { if (intent?.action == "ru.kadrai.app.AGENT_STOPPED") { agentEnabled = false; if (::status.isInitialized) status.text = "Агент выключен" } } }
     private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
     private var speaking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        registerReceiver(stateReceiver, IntentFilter("ru.kadrai.app.AGENT_STOPPED"), RECEIVER_NOT_EXPORTED)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -83,7 +88,17 @@ class MainActivity : Activity() {
         recognizer = null
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            startForegroundService(Intent(this, AgentService::class.java))
+            agentEnabled = true
+            status.text = "Агент включён"
+        }
+    }
+
     override fun onDestroy() {
+        unregisterReceiver(stateReceiver)
         stopAgent()
         super.onDestroy()
     }
