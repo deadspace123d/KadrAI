@@ -46,8 +46,7 @@ object AiConfigStore {
         preferences(context).edit()
             .putString(KEY_BASE_URL, baseUrl.trim().trimEnd('/'))
             .putString(KEY_MODEL, model.trim())
-            .putString(KEY_API_KEY, apiKey.trim())
-            .apply()
+            .apply { if (apiKey.isNotBlank()) putString(KEY_API_KEY, apiKey.trim()) }
     }
 
     fun isProviderConfigured(context: Context): Boolean =
