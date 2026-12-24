@@ -7,32 +7,77 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
-import android.view.Gravity
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.speech.SpeechRecognizer
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var toggle: Button
+    private lateinit var onlineSwitch: Switch
+    private lateinit var baseUrlInput: EditText
+    private lateinit var modelInput: EditText
+    private lateinit var apiKeyInput: EditText
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) { refresh() }
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun label(text: String, size: Float = 14f) = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(Color.rgb(220, 226, 238))
+    }
+
+    private fun field(hintText: String, inputTypeValue: Int = InputType.TYPE_CLASS_TEXT) =
+        EditText(this).apply {
+            hint = hintText
+            textSize = 14f
+            setSingleLine(true)
+            inputType = inputTypeValue
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(130, 142, 160))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(Color.rgb(39, 48, 64))
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val layout = LinearLayout(this).apply {
+
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
+            setPadding(dp(20), dp(24), dp(20), dp(28))
+            setBackgroundColor(Color.rgb(15, 20, 29))
         }
-        layout.addView(TextView(this).apply { text = "JARVIS"; textSize = 32f })
-        status = TextView(this).apply { textSize = 18f }
-        toggle = Button(this)
-        layout.addView(status)
-        layout.addView(toggle)
+        page.addView(TextView(this).apply {
+            text = "JARVIS"
+            textSize = 32f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        page.addView(label("Персональный ИИ-ассистент", 14f).apply {
+            setTextColor(Color.rgb(143, 162, 190))
+        })
+        status = label("Агент выключен", 16f).apply {
+            setPadding(0, dp(22), 0, dp(12))
+        }
+        page.addView(status)
+
+        toggle = Button(this).apply { text = "Включить агента" }
+        page.addView(toggle, LinearLayout.LayoutParams(-1, dp(52)))
         toggle.setOnClickListener {
             if (AgentService.running) {
                 startService(Intent(this, AgentService::class.java).setAction("STOP"))
@@ -43,7 +88,64 @@ class MainActivity : Activity() {
                 if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else enable()
             }
         }
-        setContentView(layout)
+
+        page.addView(label("РЕЖИМ ИНТЕЛЛЕКТА", 12f).apply {
+            setTextColor(Color.rgb(112, 174, 255))
+            setPadding(0, dp(28), 0, dp(8))
+        })
+        onlineSwitch = Switch(this).apply {
+            text = "Мощный онлайн-ИИ"
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            isChecked = AiConfigStore.isOnlineEnabled(this@MainActivity)
+        }
+        page.addView(onlineSwitch)
+        page.addView(label("Выключен: запросы остаются на устройстве. Включён: сообщения передаются выбранному ИИ-провайдеру через HTTPS.", 13f).apply {
+            setTextColor(Color.rgb(143, 162, 190))
+            setPadding(0, dp(4), 0, dp(14))
+        })
+
+        page.addView(label("ПОДКЛЮЧЕНИЕ ИИ", 12f).apply {
+            setTextColor(Color.rgb(112, 174, 255))
+            setPadding(0, dp(16), 0, dp(10))
+        })
+        baseUrlInput = field("Адрес API, например https://api.example.com/v1", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        modelInput = field("Название модели")
+        apiKeyInput = field("API-ключ (сохранённый ключ не показывается)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        page.addView(baseUrlInput, LinearLayout.LayoutParams(-1, dp(50)))
+        page.addView(modelInput, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        page.addView(apiKeyInput, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+
+        val save = Button(this).apply { text = "Сохранить подключение" }
+        page.addView(save, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
+        save.setOnClickListener {
+            val url = baseUrlInput.text.toString().trim()
+            val model = modelInput.text.toString().trim()
+            val key = apiKeyInput.text.toString()
+            if (!url.startsWith("https://") || model.isBlank()) {
+                Toast.makeText(this, "Укажи HTTPS-адрес API и название модели", Toast.LENGTH_LONG).show()
+            } else {
+                AiConfigStore.saveProvider(this, url, model, key)
+                apiKeyInput.text.clear()
+                Toast.makeText(this, "Настройки подключения сохранены", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        onlineSwitch.setOnCheckedChangeListener { _, checked ->
+            if (checked && !AiConfigStore.isProviderConfigured(this)) {
+                onlineSwitch.isChecked = false
+                Toast.makeText(this, "Сначала сохрани HTTPS-адрес, модель и API-ключ", Toast.LENGTH_LONG).show()
+            } else {
+                AiConfigStore.setOnlineEnabled(this, checked)
+            }
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(page)
+        }
+        setContentView(scroll)
+
         val stoppedFilter = IntentFilter("ru.kadrai.app.AGENT_STOPPED")
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(receiver, stoppedFilter, RECEIVER_NOT_EXPORTED)
@@ -57,11 +159,8 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); if (::status.isInitialized) refresh() }
 
     private fun refresh() {
-        status.text = if (AgentService.running) "Агент включён" else "Агент выключен"
-        toggle.text = if (AgentService.running) "Выключить агента" else "Включить агента"
-    }
-
-    private fun refreshToggleOnly() {
+        if (!::status.isInitialized) return
+        status.text = if (AgentService.running) "● Агент активен и слушает ключевое слово" else "○ Агент выключен"
         toggle.text = if (AgentService.running) "Выключить агента" else "Включить агента"
     }
 
@@ -73,22 +172,23 @@ class MainActivity : Activity() {
         }
         try {
             startForegroundService(Intent(this, AgentService::class.java))
-            status.text = "Запускаю агента"
+            status.text = "Запускаю агента…"
         } catch (_: Exception) { status.text = "Не удалось запустить агента" }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1) {
-            val audioGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            if (audioGranted) {
-                enable()
-            } else {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) enable()
+            else {
                 status.text = "Для работы JARVIS нужен доступ к микрофону"
-                refreshToggleOnly()
+                refresh()
             }
         }
     }
 
-    override fun onDestroy() { unregisterReceiver(receiver); super.onDestroy() }
+    override fun onDestroy() {
+        unregisterReceiver(receiver)
+        super.onDestroy()
+    }
 }
