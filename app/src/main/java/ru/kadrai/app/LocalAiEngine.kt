@@ -21,23 +21,25 @@ class LocalAiEngine(context: Context) {
         private set
     @Volatile var isLoading = false
         private set
-    private var completion: ((String) -> Unit)? = null
-    private var failure: ((String) -> Unit)? = null
+    @Volatile private var completion: ((String) -> Unit)? = null
+    @Volatile private var failure: ((String) -> Unit)? = null
 
     init {
         scope.launch {
             events.collect { event ->
                 when (event) {
                     is LlamaHelper.LLMEvent.Done -> {
-                        completion?.invoke(event.fullText)
+                        val callback = completion
                         completion = null
                         failure = null
+                        callback?.invoke(event.fullText)
                     }
                     is LlamaHelper.LLMEvent.Error -> {
-                        if (failure != null) isReady = false
-                        failure?.invoke(event.message)
+                        val callback = failure
+                        if (callback != null) isReady = false
                         failure = null
                         completion = null
+                        callback?.invoke(event.message)
                     }
                     else -> Unit
                 }
@@ -69,8 +71,14 @@ class LocalAiEngine(context: Context) {
             onError("Локальная модель ещё не загружена.")
             return
         }
-        completion = onComplete
-        failure = onError
+        synchronized(this) {
+            if (completion != null || failure != null) {
+                onError("Локальная модель уже обрабатывает запрос.")
+                return
+            }
+            completion = onComplete
+            failure = onError
+        }
         try {
             helper.predict(prompt)
         } catch (e: Exception) {
@@ -86,5 +94,7 @@ class LocalAiEngine(context: Context) {
         scope.coroutineContext[ kotlinx.coroutines.Job ]?.cancel()
         isReady = false
         isLoading = false
+        completion = null
+        failure = null
     }
 }
