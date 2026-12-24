@@ -191,7 +191,8 @@ class AgentService : Service() {
                 append(if (role == "system") "System" else if (role == "user") "User" else "Assistant")
                 append(": ")
                 append(content)
-                append("\n")
+                append("
+")
             }
             append("Assistant: ")
         }
@@ -337,7 +338,9 @@ class AgentService : Service() {
         recognizer?.destroy()
         tts?.stop()
         tts?.shutdown()
-        localAiEngine?.release()\n        localAiEngine = null\n        if (wakeLock?.isHeld == true) wakeLock?.release()
+        localAiEngine?.release()
+        localAiEngine = null
+        if (wakeLock?.isHeld == true) wakeLock?.release()
         wakeLock = null
         getSystemService(NotificationManager::class.java).cancel(2)
         super.onDestroy()
