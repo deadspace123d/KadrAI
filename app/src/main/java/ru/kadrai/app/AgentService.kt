@@ -18,6 +18,7 @@ import android.os.PowerManager
 import android.speech.SpeechRecognizer
 import android.speech.RecognizerIntent
 import android.speech.RecognitionListener
+import okhttp3.Call
 
 class AgentService : Service() {
     private var recognizer: SpeechRecognizer? = null
@@ -31,9 +32,10 @@ class AgentService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var tts: TextToSpeech? = null
     private val onlineConversation = mutableListOf<OnlineAiClient.Message>()
+    private var activeAiCall: Call? = null
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") { stopForeground(STOP_FOREGROUND_REMOVE); active = false; running = false; stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "STOP") { active = false; running = false; activeAiCall?.cancel(); activeAiCall = null; recognizer?.cancel(); handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         val channel = "jarvis_agent"
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(channel, "JARVIS", NotificationManager.IMPORTANCE_LOW))
@@ -176,14 +178,21 @@ class AgentService : Service() {
         waitingForSpeech = true
         handler.removeCallbacks(retry)
         recognizer?.cancel()
-        OnlineAiClient.send(this, onlineConversation, object : OnlineAiClient.Listener {
+        activeAiCall = OnlineAiClient.send(this, onlineConversation, object : OnlineAiClient.Listener {
             override fun onResponse(text: String) {
-                onlineConversation.add(OnlineAiClient.Message("assistant", text))
-                handler.post { if (active) processAiResponse(text) }
+                handler.post {
+                    activeAiCall = null
+                    if (!active) return@post
+                    onlineConversation.add(OnlineAiClient.Message("assistant", text))
+                    processAiResponse(text)
+                }
             }
             override fun onError(message: String) {
-                onlineConversation.removeLastOrNull()
-                handler.post { if (active) speak(message) }
+                handler.post {
+                    activeAiCall = null
+                    onlineConversation.removeLastOrNull()
+                    if (active) speak(message)
+                }
             }
         })
     }
@@ -260,6 +269,8 @@ class AgentService : Service() {
         running = false
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
         handler.removeCallbacksAndMessages(null)
+        activeAiCall?.cancel()
+        activeAiCall = null
         recognizer?.cancel()
         recognizer?.destroy()
         tts?.stop()
