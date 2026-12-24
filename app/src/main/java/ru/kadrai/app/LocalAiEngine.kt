@@ -29,16 +29,22 @@ class LocalAiEngine(context: Context) {
             events.collect { event ->
                 when (event) {
                     is LlamaHelper.LLMEvent.Done -> {
-                        val callback = completion
-                        completion = null
-                        failure = null
+                        val callback = synchronized(this@LocalAiEngine) {
+                            val current = completion
+                            completion = null
+                            failure = null
+                            current
+                        }
                         callback?.invoke(event.fullText)
                     }
                     is LlamaHelper.LLMEvent.Error -> {
-                        val callback = failure
-                        if (callback != null) isReady = false
-                        failure = null
-                        completion = null
+                        val callback = synchronized(this@LocalAiEngine) {
+                            val current = failure
+                            if (current != null) isReady = false
+                            failure = null
+                            completion = null
+                            current
+                        }
                         callback?.invoke(event.message)
                     }
                     else -> Unit
