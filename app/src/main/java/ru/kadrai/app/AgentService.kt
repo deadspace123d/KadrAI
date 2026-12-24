@@ -148,8 +148,13 @@ class AgentService : Service() {
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
             }
             command.contains("поиск") -> {
-                val query = raw.replace(Regex("(?iu)^.*?поиск"), "").trim()
-                if (query.isNotEmpty()) open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
+                if (!AiConfigStore.isOnlineEnabled(this)) {
+                    speak("Для поиска в интернете сначала включи онлайн-режим.")
+                } else {
+                    val query = raw.replace(Regex("(?iu)^.*?поиск"), "").trim()
+                    if (query.isNotEmpty()) open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
+                    else speak("Уточни, что именно найти.")
+                }
             }
             else -> if (AiConfigStore.isOnlineEnabled(this)) askOnlineAi(raw) else askLocalAi(raw)
         }
