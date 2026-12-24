@@ -94,7 +94,25 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(112, 174, 255))
             setPadding(0, dp(28), 0, dp(8))
         })
-        localModelStatus = label("Модель не выбрана", 13f).apply {\n            setTextColor(Color.rgb(143, 162, 190))\n            setPadding(0, dp(4), 0, dp(8))\n        }\n        page.addView(localModelStatus)\n        val chooseModel = Button(this).apply { text = "Выбрать GGUF-модель" }\n        page.addView(chooseModel, LinearLayout.LayoutParams(-1, dp(48)))\n        chooseModel.setOnClickListener {\n            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {\n                addCategory(Intent.CATEGORY_OPENABLE)\n                type = "*/*"\n            }\n            startActivityForResult(picker, 42)\n        }\n        getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_uri", null)?.let {\n            localModelStatus.text = "Локальная GGUF-модель выбрана"\n        }\n\n        page.addView(label("РЕЖИМ ИНТЕЛЛЕКТА", 12f).apply {
+        localModelStatus = label("Модель не выбрана", 13f).apply {
+            setTextColor(Color.rgb(143, 162, 190))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        page.addView(localModelStatus)
+        val chooseModel = Button(this).apply { text = "Выбрать GGUF-модель" }
+        page.addView(chooseModel, LinearLayout.LayoutParams(-1, dp(48)))
+        chooseModel.setOnClickListener {
+            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(picker, 42)
+        }
+        getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_uri", null)?.let {
+            localModelStatus.text = "Локальная GGUF-модель выбрана"
+        }
+
+        page.addView(label("РЕЖИМ ИНТЕЛЛЕКТА", 12f).apply {
             text = "Мощный онлайн-ИИ"
             textSize = 16f
             setTextColor(Color.WHITE)
@@ -177,7 +195,23 @@ class MainActivity : Activity() {
         } catch (_: Exception) { status.text = "Не удалось запустить агента" }
     }
 
-    @Deprecated("Deprecated in Java")\n    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {\n        super.onActivityResult(requestCode, resultCode, data)\n        if (requestCode == 42 && resultCode == RESULT_OK) {\n            data?.data?.let { uri ->\n                try {\n                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)\n                    getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).edit().putString("model_uri", uri.toString()).apply()\n                    localModelStatus.text = "GGUF-модель выбрана. Она загрузится при включении агента."\n                } catch (_: Exception) {\n                    localModelStatus.text = "Не удалось сохранить доступ к файлу модели"\n                }\n            }\n        }\n    }\n\n    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 42 && resultCode == RESULT_OK) {
+            data?.data?.let { uri ->
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).edit().putString("model_uri", uri.toString()).apply()
+                    localModelStatus.text = "GGUF-модель выбрана. Она загрузится при включении агента."
+                } catch (_: Exception) {
+                    localModelStatus.text = "Не удалось сохранить доступ к файлу модели"
+                }
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1) {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) enable()
