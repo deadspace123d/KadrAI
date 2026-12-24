@@ -44,7 +44,13 @@ class MainActivity : Activity() {
             }
         }
         setContentView(layout)
-        registerReceiver(receiver, IntentFilter("ru.kadrai.app.AGENT_STOPPED"), RECEIVER_NOT_EXPORTED)
+        val stoppedFilter = IntentFilter("ru.kadrai.app.AGENT_STOPPED")
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, stoppedFilter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, stoppedFilter)
+        }
         refresh()
     }
 
