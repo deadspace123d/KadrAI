@@ -39,13 +39,13 @@ class AgentService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, AgentService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS активен").setContentText("Агент включён вручную").addAction(Notification.Action.Builder(null, "Выключить", stop).build()).build()
         startForeground(1, notification)
-        if (!active) { active = true; running = true; sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName)); wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(60 * 60 * 1000L); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; listen() }
+        if (!active) { active = true; running = true; sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName)); wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; listen() }
         return START_NOT_STICKY
     }
     private fun listen() {
         if (!active || waitingForSpeech) return
         handler.removeCallbacks(retry)
-        if (wakeLock?.isHeld == false) wakeLock?.acquire(60 * 60 * 1000L)
+        if (wakeLock?.isHeld == false) wakeLock?.acquire()
         recognizer?.destroy()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { stopSelf(); return }
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { r ->
@@ -55,8 +55,9 @@ class AgentService : Service() {
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
-                override fun onError(error: Int) { if (waitingForSpeech) return; if (active) handler.postDelayed(retry, 1000) }
+                override fun onError(error: Int) { if (recognizer !== r || waitingForSpeech) return; if (active) handler.postDelayed(retry, 1000) }
                 override fun onResults(results: Bundle?) {
+                    if (recognizer !== r || !active) return
                     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
                     if (commandMode) {
@@ -105,7 +106,7 @@ class AgentService : Service() {
         recognizer?.cancel()
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { handler.post { waitingForSpeech = false; if (active) listen() } }
+            override fun onDone(id: String?) { handler.post { if (active) { waitingForSpeech = false; listen() } } }
             @Deprecated("Deprecated in Java") override fun onError(id: String?) { onDone(id) }
         })
         if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis") != TextToSpeech.SUCCESS) { waitingForSpeech = false; handler.postDelayed({ listen() }, 500) }
