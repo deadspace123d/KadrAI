@@ -27,5 +27,6 @@ android {
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.github.ljcamargo:llamacpp-kotlin:0.5.3")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }
