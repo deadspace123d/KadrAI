@@ -73,15 +73,21 @@ object OnlineAiClient {
             .put("max_tokens", 600)
             .put("stream", false)
 
-        val requestBuilder = Request.Builder()
-            .url(endpoint)
-            .post(payload.toString().toRequestBody(jsonType))
-            .header("Accept", "application/json")
-        AiConfigStore.apiKey(context).takeIf { it.isNotBlank() }?.let {
-            requestBuilder.header("Authorization", "Bearer $it")
+        val request = runCatching {
+            val requestBuilder = Request.Builder()
+                .url(endpoint)
+                .post(payload.toString().toRequestBody(jsonType))
+                .header("Accept", "application/json")
+            AiConfigStore.apiKey(context).takeIf { it.isNotBlank() }?.let {
+                requestBuilder.header("Authorization", "Bearer $it")
+            }
+            requestBuilder.build()
+        }.getOrElse {
+            listener.onError("Некорректный адрес API. Проверь настройки подключения.")
+            return null
         }
 
-        val call = http.newCall(requestBuilder.build())
+        val call = http.newCall(request)
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 listener.onError(if (call.isCanceled()) "Запрос отменён" else "Нет ответа от онлайн-модели: проверь интернет и настройки подключения")
