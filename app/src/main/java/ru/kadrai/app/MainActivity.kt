@@ -113,6 +113,10 @@ class MainActivity : Activity() {
         }
 
         page.addView(label("РЕЖИМ ИНТЕЛЛЕКТА", 12f).apply {
+            setTextColor(Color.rgb(112, 174, 255))
+            setPadding(0, dp(28), 0, dp(8))
+        })
+        onlineSwitch = Switch(this).apply {
             text = "Мощный онлайн-ИИ"
             textSize = 16f
             setTextColor(Color.WHITE)
