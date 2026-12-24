@@ -132,11 +132,11 @@ class AgentService : Service() {
             command.contains("помощь") || command.contains("что ты умеешь") || command.contains("список команд") -> speak("Я умею открывать настройки, Wi-Fi, Bluetooth, камеру, YouTube и браузер; сообщать время, дату и заряд батареи; управлять громкостью и искать информацию в интернете.")
             command.contains("открой youtube") || command.contains("открой ютуб") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
             command.contains("открой браузер") || command.contains("открой интернет") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
-            command.contains("громче") || command.contains("увеличь громкость") -> {
+            command.contains("громче") || command.contains("прибавь звук") || command.contains("добавь звук") || command.contains("увеличь звук") || command.contains("увеличь громкость") -> {
                 (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
             }
-            command.contains("тише") || command.contains("убавь звук") || command.contains("уменьши звук") || command.contains("уменьши громкость") || command.contains("снизь громкость") -> {
+            command.contains("тише") || command.contains("приглуши звук") || command.contains("убавь звук") || command.contains("убери громкость") || command.contains("уменьши звук") || command.contains("уменьши громкость") || command.contains("снизь громкость") -> {
                 (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
             }
