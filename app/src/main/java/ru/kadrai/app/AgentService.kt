@@ -32,6 +32,9 @@ class AgentService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var tts: TextToSpeech? = null
     private val onlineConversation = mutableListOf<OnlineAiClient.Message>()
+    private val localConversation = mutableListOf<Pair<String, String>>()
+    private var localAiEngine: LocalAiEngine? = null
+    private var localModelLoadError: String? = null
     private var activeAiCall: Call? = null
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
