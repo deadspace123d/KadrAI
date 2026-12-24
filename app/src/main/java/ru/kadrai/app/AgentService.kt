@@ -30,6 +30,7 @@ class AgentService : Service() {
     private var waitingForSpeech = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var tts: TextToSpeech? = null
+    private val onlineConversation = mutableListOf<OnlineAiClient.Message>()
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") { stopForeground(STOP_FOREGROUND_REMOVE); active = false; running = false; stopSelf(); return START_NOT_STICKY }
@@ -135,7 +136,7 @@ class AgentService : Service() {
                 (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
             }
-            command.contains("тише") || command.contains("уменьши громкость") -> {
+            command.contains("тише") || command.contains("убавь звук") || command.contains("уменьши звук") || command.contains("уменьши громкость") || command.contains("снизь громкость") -> {
                 (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
             }
@@ -143,9 +144,41 @@ class AgentService : Service() {
                 val query = raw.replace(Regex("(?iu)^.*?поиск"), "").trim()
                 if (query.isNotEmpty()) open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
             }
-            else -> speak("Команда пока не поддерживается")
+            else -> askOnlineAi(raw)
         }
     }
+    private fun askOnlineAi(raw: String) {
+        if (!AiConfigStore.isOnlineEnabled(this)) {
+            speak("Эта задача требует ИИ. Включи онлайн-режим в настройках JARVIS.")
+            return
+        }
+        if (!AiConfigStore.isProviderConfigured(this)) {
+            speak("Онлайн-режим включён, но провайдер ещё не настроен.")
+            return
+        }
+        onlineConversation.add(OnlineAiClient.Message(
+            "system",
+            "Ты JARVIS, русскоязычный ИИ-помощник. Отвечай естественно, кратко и по делу. " +
+                "Учитывай контекст диалога. Не утверждай, что выполнил действие на телефоне, если приложение явно этого не сделало. " +
+                "Не выдумывай факты. Если не уверен, прямо скажи об этом."
+        ))
+        onlineConversation.add(OnlineAiClient.Message("user", raw))
+        while (onlineConversation.size > 18) onlineConversation.removeAt(1)
+        waitingForSpeech = true
+        handler.removeCallbacks(retry)
+        recognizer?.cancel()
+        OnlineAiClient.send(this, onlineConversation, object : OnlineAiClient.Listener {
+            override fun onResponse(text: String) {
+                onlineConversation.add(OnlineAiClient.Message("assistant", text))
+                handler.post { if (active) speak(text) }
+            }
+            override fun onError(message: String) {
+                onlineConversation.removeLastOrNull()
+                handler.post { if (active) speak(message) }
+            }
+        })
+    }
+
     private fun open(intent: Intent) {
         try { intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(intent) }
         catch (_: Exception) { speak("Не удалось открыть") }
