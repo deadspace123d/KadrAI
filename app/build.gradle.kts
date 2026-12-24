@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "ru.kadrai.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "ru.kadrai.app"
@@ -28,5 +28,6 @@ android {
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.github.ljcamargo:llamacpp-kotlin:0.5.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }
