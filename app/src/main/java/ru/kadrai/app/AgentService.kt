@@ -159,9 +159,16 @@ class AgentService : Service() {
         if (onlineConversation.none { it.role == "system" }) {
             onlineConversation.add(OnlineAiClient.Message(
                 "system",
-                "Ты JARVIS, русскоязычный ИИ-помощник. Отвечай естественно, кратко и по делу. " +
-                    "Учитывай контекст диалога. Не утверждай, что выполнил действие на телефоне, если приложение явно этого не сделало. " +
-                    "Не выдумывай факты. Если не уверен, прямо скажи об этом."
+                """Ты JARVIS, русскоязычный голосовой ИИ-помощник. Понимай естественные формулировки и контекст.
+                    |Возвращай только один валидный JSON-объект без Markdown:
+                    |Для обычного ответа: {"kind":"answer","say":"текст ответа"}.
+                    |Для действия: {"kind":"action","action":"ИМЯ","say":"короткое подтверждение"}.
+                    |Разрешённые действия: volume_down, volume_up, open_settings, open_wifi, open_bluetooth, open_camera, open_youtube, open_browser, tell_time, tell_date, tell_battery, web_search.
+                    |Для web_search добавь поле "query". Для остальных действий query не нужен.
+                    |Если действие не входит в список или просьба неоднозначна, верни kind=answer и задай уточняющий вопрос.
+                    |Никогда не заявляй, что действие выполнено, если не выбрал разрешённое действие.
+                    |Не выдумывай факты. Отвечай кратко и естественно по-русски."""
+                    .trimMargin()
             ))
         }
         onlineConversation.add(OnlineAiClient.Message("user", raw))
@@ -172,13 +179,65 @@ class AgentService : Service() {
         OnlineAiClient.send(this, onlineConversation, object : OnlineAiClient.Listener {
             override fun onResponse(text: String) {
                 onlineConversation.add(OnlineAiClient.Message("assistant", text))
-                handler.post { if (active) speak(text) }
+                handler.post { if (active) processAiResponse(text) }
             }
             override fun onError(message: String) {
                 onlineConversation.removeLastOrNull()
                 handler.post { if (active) speak(message) }
             }
         })
+    }
+
+    private fun processAiResponse(raw: String) {
+        val result = runCatching { org.json.JSONObject(raw.trim()) }.getOrNull()
+        if (result == null) {
+            speak(raw)
+            return
+        }
+        val say = result.optString("say").ifBlank { "Готово." }
+        if (result.optString("kind") != "action") {
+            speak(say)
+            return
+        }
+        when (result.optString("action")) {
+            "volume_down" -> (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
+                .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+            "volume_up" -> (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
+                .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+            "open_settings" -> open(Intent(Settings.ACTION_SETTINGS))
+            "open_wifi" -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
+            "open_bluetooth" -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            "open_camera" -> open(Intent("android.media.action.IMAGE_CAPTURE"))
+            "open_youtube" -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+            "open_browser" -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+            "tell_time" -> {
+                speak("Сейчас " + java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date()))
+                return
+            }
+            "tell_date" -> {
+                speak(java.text.SimpleDateFormat("d MMMM yyyy года", Locale.forLanguageTag("ru-RU")).format(java.util.Date()))
+                return
+            }
+            "tell_battery" -> {
+                val battery = (getSystemService(BATTERY_SERVICE) as android.os.BatteryManager)
+                    .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                speak(if (battery in 0..100) "Заряд батареи $battery процентов" else "Не удалось определить заряд батареи")
+                return
+            }
+            "web_search" -> {
+                val query = result.optString("query").trim()
+                if (query.isBlank()) {
+                    speak("Уточни, что именно найти.")
+                    return
+                }
+                open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
+            }
+            else -> {
+                speak("Это действие пока недоступно.")
+                return
+            }
+        }
+        speak(say)
     }
 
     private fun open(intent: Intent) {
