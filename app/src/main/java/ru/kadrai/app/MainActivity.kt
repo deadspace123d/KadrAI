@@ -36,7 +36,8 @@ class MainActivity : Activity() {
         layout.addView(toggle)
         toggle.setOnClickListener {
             if (agentEnabled) {
-                stopAgent()
+                startService(Intent(this, AgentService::class.java).setAction("STOP"))
+                agentEnabled = false
                 status.text = "Агент выключен"
                 toggle.text = "Включить агента"
             } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -44,7 +45,7 @@ class MainActivity : Activity() {
             } else {
                 agentEnabled = true
                 toggle.text = "Выключить агента"
-                if (SpeechRecognizer.isRecognitionAvailable(this)) startListening() else { agentEnabled = false; toggle.text = "Включить агента"; status.text = "Голосовой движок недоступен" }
+                if (SpeechRecognizer.isRecognitionAvailable(this)) { startForegroundService(Intent(this, AgentService::class.java)); status.text = "Агент включён" } else { agentEnabled = false; toggle.text = "Включить агента"; status.text = "Голосовой движок недоступен" }
             }
         }
         setContentView(layout)
