@@ -7,6 +7,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.IBinder
+import android.speech.tts.TextToSpeech
+import android.provider.Settings
+import android.net.Uri
+import java.util.Locale
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +22,8 @@ class AgentService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
     private var active = false
+    private var commandMode = false
+    private var tts: TextToSpeech? = null
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") { stopForeground(STOP_FOREGROUND_REMOVE); active = false; stopSelf(); return START_NOT_STICKY }
@@ -27,7 +33,7 @@ class AgentService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, AgentService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS активен").setContentText("Агент включён вручную").addAction(Notification.Action.Builder(null, "Выключить", stop).build()).build()
         startForeground(1, notification)
-        if (!active) { active = true; listen() }
+        if (!active) { active = true; tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; listen() }
         return START_NOT_STICKY
     }
     private fun listen() {
@@ -44,8 +50,16 @@ class AgentService : Service() {
                 override fun onError(error: Int) { if (active) handler.postDelayed({ listen() }, 1000) }
                 override fun onResults(results: Bundle?) {
                     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (phrase.contains("джарвис", true) || phrase.contains("jarvis", true)) {
-                        getSystemService(NotificationManager::class.java).notify(2, Notification.Builder(this@AgentService, "jarvis_agent").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS").setContentText("Слушаю команду").build())
+                    val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
+                    if (commandMode) {
+                        commandMode = false
+                        executeCommand(phrase)
+                    } else if (wake.containsMatchIn(phrase)) {
+                        val command = wake.replaceFirst(phrase, "").trim(' ', ',', '.', '!')
+                        if (command.isNotEmpty()) executeCommand(command) else {
+                            commandMode = true
+                            getSystemService(NotificationManager::class.java).notify(2, Notification.Builder(this@AgentService, "jarvis_agent").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS").setContentText("Слушаю команду").build())
+                        }
                     }
                     if (active) handler.postDelayed({ listen() }, 500)
                 }
@@ -55,12 +69,37 @@ class AgentService : Service() {
             r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"))
         }
     }
+    private fun executeCommand(raw: String) {
+        val command = raw.lowercase(Locale.ROOT)
+        when {
+            command.contains("открой настройки") -> open(Intent(Settings.ACTION_SETTINGS))
+            command.contains("открой wi-fi") || command.contains("открой вайфай") -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
+            command.contains("открой bluetooth") || command.contains("открой блютуз") -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            command.contains("открой камеру") -> open(Intent("android.media.action.IMAGE_CAPTURE"))
+            command.contains("который час") || command.contains("сколько времени") -> speak(java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date()))
+            command.contains("поиск") -> {
+                val query = raw.replace(Regex("(?iu)^.*?поиск"), "").trim()
+                if (query.isNotEmpty()) open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
+            }
+            else -> speak("Команда пока не поддерживается")
+        }
+    }
+    private fun open(intent: Intent) {
+        try { intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(intent) }
+        catch (_: Exception) { speak("Не удалось открыть") }
+    }
+    private fun speak(text: String) {
+        recognizer?.cancel()
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+    }
     override fun onDestroy() {
         active = false
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
         handler.removeCallbacksAndMessages(null)
         recognizer?.cancel()
         recognizer?.destroy()
+        tts?.stop()
+        tts?.shutdown()
         super.onDestroy()
     }
 }
