@@ -21,7 +21,8 @@ import android.os.Looper
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private var agentEnabled = false
-    private val stateReceiver = object : BroadcastReceiver() { override fun onReceive(context: Context?, intent: Intent?) { if (intent?.action == "ru.kadrai.app.AGENT_STOPPED") { agentEnabled = false; if (::status.isInitialized) status.text = "Агент выключен" } } }
+    private lateinit var toggleButton: Button
+    private val stateReceiver = object : BroadcastReceiver() { override fun onReceive(context: Context?, intent: Intent?) { if (intent?.action == "ru.kadrai.app.AGENT_STOPPED") { agentEnabled = false; if (::status.isInitialized) status.text = "Агент выключен"; if (::toggleButton.isInitialized) toggleButton.text = "Включить агента" } } }
     private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
     private var speaking = false
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
         status = TextView(this).apply { text = "Агент выключен"; textSize = 18f }
         layout.addView(status)
         val toggle = Button(this).apply { text = "Включить агента" }
+        toggleButton = toggle
         layout.addView(toggle)
         toggle.setOnClickListener {
             if (agentEnabled) {
@@ -94,6 +96,7 @@ class MainActivity : Activity() {
             startForegroundService(Intent(this, AgentService::class.java))
             agentEnabled = true
             status.text = "Агент включён"
+            if (::toggleButton.isInitialized) toggleButton.text = "Выключить агента"
         }
     }
 
