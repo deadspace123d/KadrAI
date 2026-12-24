@@ -22,25 +22,29 @@ import android.speech.RecognitionListener
 class AgentService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
+    companion object { @Volatile var running = false; private set }
     private var active = false
+    private val retry = Runnable { listen() }
+    private val commandTimeout = Runnable { commandMode = false; getSystemService(NotificationManager::class.java).cancel(2) }
     private var commandMode = false
     private var waitingForSpeech = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var tts: TextToSpeech? = null
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") { stopForeground(STOP_FOREGROUND_REMOVE); active = false; stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "STOP") { stopForeground(STOP_FOREGROUND_REMOVE); active = false; running = false; stopSelf(); return START_NOT_STICKY }
         val channel = "jarvis_agent"
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(channel, "JARVIS", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 1, Intent(this, AgentService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS активен").setContentText("Агент включён вручную").addAction(Notification.Action.Builder(null, "Выключить", stop).build()).build()
         startForeground(1, notification)
-        if (!active) { active = true; wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(60 * 60 * 1000L); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; listen() }
+        if (!active) { active = true; running = true; sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName)); wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(60 * 60 * 1000L); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; listen() }
         return START_NOT_STICKY
     }
     private fun listen() {
         if (!active || waitingForSpeech) return
+        handler.removeCallbacks(retry)
         if (wakeLock?.isHeld == false) wakeLock?.acquire(60 * 60 * 1000L)
         recognizer?.destroy()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { stopSelf(); return }
@@ -51,21 +55,24 @@ class AgentService : Service() {
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
-                override fun onError(error: Int) { if (waitingForSpeech) return; if (active) handler.postDelayed({ listen() }, 1000) }
+                override fun onError(error: Int) { if (waitingForSpeech) return; if (active) handler.postDelayed(retry, 1000) }
                 override fun onResults(results: Bundle?) {
                     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
                     if (commandMode) {
                         commandMode = false
+                        handler.removeCallbacks(commandTimeout)
+                        getSystemService(NotificationManager::class.java).cancel(2)
                         executeCommand(phrase)
                     } else if (wake.containsMatchIn(phrase)) {
                         val command = wake.replaceFirst(phrase, "").trim(' ', ',', '.', '!')
                         if (command.isNotEmpty()) executeCommand(command) else {
                             commandMode = true
+                            handler.postDelayed(commandTimeout, 10000)
                             getSystemService(NotificationManager::class.java).notify(2, Notification.Builder(this@AgentService, "jarvis_agent").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS").setContentText("Слушаю команду").build())
                         }
                     }
-                    if (active && !waitingForSpeech) handler.postDelayed({ listen() }, 500)
+                    if (active && !waitingForSpeech) handler.postDelayed(retry, 500)
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -93,6 +100,7 @@ class AgentService : Service() {
         catch (_: Exception) { speak("Не удалось открыть") }
     }
     private fun speak(text: String) {
+        handler.removeCallbacks(retry)
         waitingForSpeech = true
         recognizer?.cancel()
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
@@ -104,6 +112,7 @@ class AgentService : Service() {
     }
     override fun onDestroy() {
         active = false
+        running = false
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
         handler.removeCallbacksAndMessages(null)
         recognizer?.cancel()
