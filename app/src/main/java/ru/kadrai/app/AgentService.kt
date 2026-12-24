@@ -156,12 +156,14 @@ class AgentService : Service() {
             speak("Онлайн-режим включён, но провайдер ещё не настроен.")
             return
         }
-        onlineConversation.add(OnlineAiClient.Message(
-            "system",
-            "Ты JARVIS, русскоязычный ИИ-помощник. Отвечай естественно, кратко и по делу. " +
-                "Учитывай контекст диалога. Не утверждай, что выполнил действие на телефоне, если приложение явно этого не сделало. " +
-                "Не выдумывай факты. Если не уверен, прямо скажи об этом."
-        ))
+        if (onlineConversation.none { it.role == "system" }) {
+            onlineConversation.add(OnlineAiClient.Message(
+                "system",
+                "Ты JARVIS, русскоязычный ИИ-помощник. Отвечай естественно, кратко и по делу. " +
+                    "Учитывай контекст диалога. Не утверждай, что выполнил действие на телефоне, если приложение явно этого не сделало. " +
+                    "Не выдумывай факты. Если не уверен, прямо скажи об этом."
+            ))
+        }
         onlineConversation.add(OnlineAiClient.Message("user", raw))
         while (onlineConversation.size > 18) onlineConversation.removeAt(1)
         waitingForSpeech = true
