@@ -29,14 +29,12 @@ class LocalAiEngine(context: Context) {
             events.collect { event ->
                 when (event) {
                     is LlamaHelper.LLMEvent.Done -> {
-                        isReady = true
                         completion?.invoke(event.fullText)
                         completion = null
                         failure = null
                     }
                     is LlamaHelper.LLMEvent.Error -> {
-                        isLoading = false
-                        isReady = false
+                        if (failure != null) isReady = false
                         failure?.invoke(event.message)
                         failure = null
                         completion = null
