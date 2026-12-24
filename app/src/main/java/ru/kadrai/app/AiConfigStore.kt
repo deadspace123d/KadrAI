@@ -3,6 +3,7 @@ package ru.kadrai.app
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Stores online-provider credentials encrypted with a key protected by Android Keystore.
@@ -50,7 +51,7 @@ object AiConfigStore {
     }
 
     fun isProviderConfigured(context: Context): Boolean =
-        baseUrl(context).startsWith("https://") &&
+        baseUrl(context).toHttpUrlOrNull()?.isHttps == true &&
             model(context).isNotBlank() &&
             apiKey(context).isNotBlank()
 }
