@@ -14,6 +14,7 @@ import java.util.Locale
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.SpeechRecognizer
 import android.speech.RecognizerIntent
 import android.speech.RecognitionListener
@@ -23,6 +24,8 @@ class AgentService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var active = false
     private var commandMode = false
+    private var waitingForSpeech = false
+    private var wakeLock: PowerManager.WakeLock? = null
     private var tts: TextToSpeech? = null
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -33,11 +36,12 @@ class AgentService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, AgentService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS активен").setContentText("Агент включён вручную").addAction(Notification.Action.Builder(null, "Выключить", stop).build()).build()
         startForeground(1, notification)
-        if (!active) { active = true; tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; listen() }
+        if (!active) { active = true; wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(60 * 60 * 1000L); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; listen() }
         return START_NOT_STICKY
     }
     private fun listen() {
-        if (!active) return
+        if (!active || waitingForSpeech) return
+        if (wakeLock?.isHeld == false) wakeLock?.acquire(60 * 60 * 1000L)
         recognizer?.destroy()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { stopSelf(); return }
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { r ->
@@ -47,7 +51,7 @@ class AgentService : Service() {
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
-                override fun onError(error: Int) { if (active) handler.postDelayed({ listen() }, 1000) }
+                override fun onError(error: Int) { if (waitingForSpeech) return; if (active) handler.postDelayed({ listen() }, 1000) }
                 override fun onResults(results: Bundle?) {
                     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
@@ -61,7 +65,7 @@ class AgentService : Service() {
                             getSystemService(NotificationManager::class.java).notify(2, Notification.Builder(this@AgentService, "jarvis_agent").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS").setContentText("Слушаю команду").build())
                         }
                     }
-                    if (active) handler.postDelayed({ listen() }, 500)
+                    if (active && !waitingForSpeech) handler.postDelayed({ listen() }, 500)
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -89,8 +93,14 @@ class AgentService : Service() {
         catch (_: Exception) { speak("Не удалось открыть") }
     }
     private fun speak(text: String) {
+        waitingForSpeech = true
         recognizer?.cancel()
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+        tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) { handler.post { waitingForSpeech = false; if (active) listen() } }
+            @Deprecated("Deprecated in Java") override fun onError(id: String?) { onDone(id) }
+        })
+        if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis") != TextToSpeech.SUCCESS) { waitingForSpeech = false; handler.postDelayed({ listen() }, 500) }
     }
     override fun onDestroy() {
         active = false
@@ -100,6 +110,9 @@ class AgentService : Service() {
         recognizer?.destroy()
         tts?.stop()
         tts?.shutdown()
+        if (wakeLock?.isHeld == true) wakeLock?.release()
+        wakeLock = null
+        getSystemService(NotificationManager::class.java).cancel(2)
         super.onDestroy()
     }
 }
