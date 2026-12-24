@@ -9,10 +9,18 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.speech.SpeechRecognizer
+import android.speech.RecognizerIntent
+import android.speech.RecognitionListener
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private var agentEnabled = false
+    private var recognizer: SpeechRecognizer? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var speaking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,7 +36,7 @@ class MainActivity : Activity() {
         layout.addView(toggle)
         toggle.setOnClickListener {
             if (agentEnabled) {
-                agentEnabled = false
+                stopAgent()
                 status.text = "Агент выключен"
                 toggle.text = "Включить агента"
             } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -36,14 +44,46 @@ class MainActivity : Activity() {
             } else {
                 agentEnabled = true
                 toggle.text = "Выключить агента"
-                status.text = if (SpeechRecognizer.isRecognitionAvailable(this)) "Агент включён. Голосовой движок ещё не подключён." else "Агент включён. Голосовой движок недоступен."
+                if (SpeechRecognizer.isRecognitionAvailable(this)) startListening() else { agentEnabled = false; toggle.text = "Включить агента"; status.text = "Голосовой движок недоступен" }
             }
         }
         setContentView(layout)
     }
 
-    override fun onDestroy() {
+    private fun startListening() {
+        if (!agentEnabled) return
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { r ->
+            r.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { status.text = if (speaking) "Слушаю команду" else "Жду кодовое слово JARVIS" }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) { if (agentEnabled) handler.postDelayed({ startListening() }, 1000) }
+                override fun onResults(results: Bundle?) {
+                    val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (words.contains("джарвис", true) || words.contains("jarvis", true)) { speaking = true; status.text = "Слушаю команду"; handler.postDelayed({ speaking = false }, 10000) }
+                    else if (speaking) status.text = "Распознано: $words"
+                    if (agentEnabled) handler.postDelayed({ startListening() }, 300)
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false))
+        }
+    }
+
+    private fun stopAgent() {
         agentEnabled = false
+        handler.removeCallbacksAndMessages(null)
+        recognizer?.cancel()
+        recognizer?.destroy()
+        recognizer = null
+    }
+
+    override fun onDestroy() {
+        stopAgent()
         super.onDestroy()
     }
 }
