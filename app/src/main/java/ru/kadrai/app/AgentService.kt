@@ -57,13 +57,15 @@ class AgentService : Service() {
         }
         try {
             recognizer?.destroy()
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            if (android.os.Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
                 active = false
                 running = false
+                sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return
             }
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { r ->
+            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { r ->
                 r.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}
                     override fun onBeginningOfSpeech() {}
