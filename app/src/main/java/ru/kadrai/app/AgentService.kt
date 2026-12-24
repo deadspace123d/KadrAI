@@ -296,8 +296,8 @@ class AgentService : Service() {
             "open_wifi" -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
             "open_bluetooth" -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             "open_camera" -> open(Intent("android.media.action.IMAGE_CAPTURE"))
-            "open_youtube" -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
-            "open_browser" -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+            "open_youtube" -> { if (!open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))) return }
+            "open_browser" -> { if (!open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))) return }
             "tell_time" -> {
                 speak("Сейчас " + java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date()))
                 return
@@ -332,9 +332,13 @@ class AgentService : Service() {
         speak(say)
     }
 
-    private fun open(intent: Intent) {
-        try { intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(intent) }
-        catch (_: Exception) { speak("Не удалось открыть") }
+    private fun open(intent: Intent): Boolean {
+        if (intent.data?.scheme in setOf("http", "https") && !AiConfigStore.isOnlineEnabled(this)) {
+            speak("Интернет-режим выключен")
+            return false
+        }
+        return try { intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(intent); true }
+        catch (_: Exception) { speak("Не удалось открыть"); false }
     }
     private fun speak(text: String) {
         handler.removeCallbacks(retry)
