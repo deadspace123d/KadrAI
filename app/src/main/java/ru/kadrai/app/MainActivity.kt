@@ -189,8 +189,8 @@ class MainActivity : Activity() {
 
     private fun enable() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Голосовой движок недоступен"
+        if (android.os.Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            status.text = "Нужен системный офлайн-распознаватель речи (Android 12+). Облачное распознавание не используется."
             return
         }
         try {
