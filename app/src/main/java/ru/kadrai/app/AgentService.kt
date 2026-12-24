@@ -46,41 +46,72 @@ class AgentService : Service() {
     private fun listen() {
         if (!active || waitingForSpeech) return
         handler.removeCallbacks(retry)
-        if (wakeLock?.isHeld == false) wakeLock?.acquire()
-        recognizer?.destroy()
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) { active = false; running = false; stopSelf(); return }
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { r ->
-            r.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onError(error: Int) { if (recognizer !== r || waitingForSpeech) return; if (active) handler.postDelayed(retry, 1000) }
-                override fun onResults(results: Bundle?) {
-                    if (recognizer !== r || !active) return
-                    val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
-                    if (commandMode) {
-                        commandMode = false
-                        handler.removeCallbacks(commandTimeout)
-                        getSystemService(NotificationManager::class.java).cancel(2)
-                        executeCommand(phrase)
-                    } else if (wake.containsMatchIn(phrase)) {
-                        val command = wake.replaceFirst(phrase, "").trim(' ', ',', '.', '!')
-                        if (command.isNotEmpty()) executeCommand(command) else {
-                            commandMode = true
-                            handler.removeCallbacks(commandTimeout)
-                            handler.postDelayed(commandTimeout, 10000)
-                            getSystemService(NotificationManager::class.java).notify(2, Notification.Builder(this@AgentService, "jarvis_agent").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS").setContentText("Слушаю команду").build())
-                        }
+        if (wakeLock?.isHeld == false) {
+            try { wakeLock?.acquire() } catch (_: Exception) {}
+        }
+        try {
+            recognizer?.destroy()
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                active = false
+                running = false
+                stopSelf()
+                return
+            }
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { r ->
+                r.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onError(error: Int) {
+                        if (recognizer !== r || waitingForSpeech) return
+                        if (active) handler.postDelayed(retry, 1200)
                     }
-                    if (active && !waitingForSpeech) handler.postDelayed(retry, 500)
-                }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"))
+                    override fun onResults(results: Bundle?) {
+                        if (recognizer !== r || !active) return
+                        val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
+                        if (commandMode) {
+                            commandMode = false
+                            handler.removeCallbacks(commandTimeout)
+                            getSystemService(NotificationManager::class.java).cancel(2)
+                            executeCommand(phrase)
+                        } else if (wake.containsMatchIn(phrase)) {
+                            val command = wake.replaceFirst(phrase, "").trim(' ', ',', '.', '!')
+                            if (command.isNotEmpty()) executeCommand(command) else {
+                                commandMode = true
+                                handler.removeCallbacks(commandTimeout)
+                                handler.postDelayed(commandTimeout, 10000)
+                                getSystemService(NotificationManager::class.java).notify(
+                                    2,
+                                    Notification.Builder(this@AgentService, "jarvis_agent")
+                                        .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                                        .setContentTitle("JARVIS")
+                                        .setContentText("Слушаю команду")
+                                        .build()
+                                )
+                            }
+                        }
+                        if (active && !waitingForSpeech) handler.postDelayed(retry, 500)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                r.startListening(request)
+            }
+        } catch (_: SecurityException) {
+            active = false
+            running = false
+            stopSelf()
+        } catch (_: Exception) {
+            recognizer?.destroy()
+            recognizer = null
+            if (active) handler.postDelayed(retry, 1500)
         }
     }
     private fun executeCommand(raw: String) {
