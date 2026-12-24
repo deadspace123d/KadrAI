@@ -43,7 +43,7 @@ class AgentService : Service() {
         val launch = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel).setContentIntent(launch).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS активен").setContentText("Агент включён вручную").addAction(Notification.Action.Builder(null, "Выключить", stop).build()).build()
         startForeground(1, notification)
-        if (!active) { active = true; running = true; sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName)); wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; listen() }
+        if (!active) { active = true; running = true; sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName)); wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; prepareLocalModel(); listen() }
         return START_NOT_STICKY
     }
     private fun listen() {
@@ -149,6 +149,65 @@ class AgentService : Service() {
             else -> askOnlineAi(raw)
         }
     }
+
+    private fun prepareLocalModel() {
+        val uri = getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_uri", null) ?: return
+        if (localAiEngine?.isReady == true || localAiEngine?.isLoading == true) return
+        val engine = localAiEngine ?: LocalAiEngine(this).also { localAiEngine = it }
+        engine.load(uri, onReady = {
+            localModelLoadError = null
+        }, onError = { reason ->
+            localModelLoadError = reason
+        })
+    }
+
+    private fun askLocalAi(raw: String) {
+        val uri = getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_uri", null)
+        if (uri.isNullOrBlank()) {
+            speak("Локальная модель не выбрана. Добавь GGUF-файл в настройках JARVIS или включи онлайн-режим.")
+            return
+        }
+        val engine = localAiEngine
+        if (engine == null || !engine.isReady) {
+            speak(if (engine?.isLoading == true) "Загружаю локальную модель. Попробуй через несколько секунд." else "Локальная модель пока не готова. Перезапусти агента. " + (localModelLoadError ?: ""))
+            return
+        }
+        if (localConversation.isEmpty()) {
+            localConversation.add("system" to """Ты JARVIS, русскоязычный голосовой ИИ-помощник. Понимай естественную речь и контекст.
+                |Отвечай только одним валидным JSON без Markdown.
+                |Обычный ответ: {"kind":"answer","say":"текст"}.
+                |Действие: {"kind":"action","action":"ИМЯ","say":"подтверждение"}.
+                |Разрешены только: volume_down, volume_up, open_settings, open_wifi, open_bluetooth, open_camera, open_youtube, open_browser, tell_time, tell_date, tell_battery, web_search.
+                |Для web_search добавь query. Если не уверен или действие не разрешено, задай уточняющий вопрос через kind=answer.
+                |Не выдумывай факты и не утверждай, что действие выполнено заранее.""".trimMargin())
+        }
+        localConversation.add("user" to raw)
+        while (localConversation.size > 13) localConversation.removeAt(1)
+        val prompt = buildString {
+            localConversation.forEach { (role, content) ->
+                append(if (role == "system") "System" else if (role == "user") "User" else "Assistant")
+                append(": ")
+                append(content)
+                append("\\n")
+            }
+            append("Assistant: ")
+        }
+        waitingForSpeech = true
+        handler.removeCallbacks(retry)
+        recognizer?.cancel()
+        engine.generate(prompt, onComplete = { response ->
+            handler.post {
+                if (!active) return@post
+                localConversation.add("assistant" to response)
+                processAiResponse(response)
+            }
+        }, onError = { message ->
+            handler.post {
+                if (active) speak("Ошибка локального ИИ: $message")
+            }
+        })
+    }
+
     private fun askOnlineAi(raw: String) {
         if (!AiConfigStore.isOnlineEnabled(this)) {
             speak("Эта задача требует ИИ. Включи онлайн-режим в настройках JARVIS.")
