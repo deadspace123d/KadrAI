@@ -34,6 +34,14 @@ class AgentService : Service() {
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
     }
     private var listening = false
+    // Discard completed sessions: Android speech services may leave a recognizer stuck after errors.
+    private fun discardRecognizer(expected: SpeechRecognizer? = null) {
+        val current = recognizer ?: return
+        if (expected != null && current !== expected) return
+        recognizer = null
+        listening = false
+        try { current.destroy() } catch (_: Exception) {}
+    }
     private fun reportModelStatus(value: String) {
         modelStatus = value
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
@@ -112,7 +120,7 @@ class AgentService : Service() {
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
                         if (recognizer !== r) return
-                        listening = false
+                        discardRecognizer(r)
                         if (waitingForSpeech || !active) return
                         val reason = when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Речь не распознана"
@@ -140,7 +148,7 @@ class AgentService : Service() {
                     }
                     override fun onResults(results: Bundle?) {
                         if (recognizer !== r || !active) return
-                        listening = false
+                        discardRecognizer(r)
                         val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                         val wake = Regex("(?iu)\\b(джарвис|джарвес|джарвиз|джервис|джервес|джарвису|джарвисом|джар вис|джар вес|жарвис|jarvis)\\b")
                         val phrase = alternatives.firstOrNull { wake.containsMatchIn(it) } ?: alternatives.firstOrNull().orEmpty()
@@ -187,16 +195,16 @@ class AgentService : Service() {
                 r.startListening(request)
             }
         } catch (_: SecurityException) {
+            discardRecognizer()
             listening = false
             reportVoiceStatus("Нет разрешения на микрофон")
             active = false
             running = false
             stopSelf()
         } catch (e: Exception) {
+            discardRecognizer()
             listening = false
             reportVoiceStatus("Не удалось запустить распознавание: ${e.message ?: "ошибка"}")
-            recognizer?.destroy()
-            recognizer = null
             if (active) handler.postDelayed(retry, 1500)
         }
     }
@@ -467,8 +475,8 @@ class AgentService : Service() {
         val generation = ++speechGeneration
         handler.removeCallbacks(retry)
         waitingForSpeech = true
-        if (listening) recognizer?.cancel()
-        listening = false
+        // Do not cancel and then reuse the same SpeechRecognizer instance.
+        discardRecognizer()
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(id: String?) {}
             override fun onDone(id: String?) { handler.post { if (active && generation == speechGeneration) { waitingForSpeech = false; listen() } } }
@@ -485,9 +493,7 @@ class AgentService : Service() {
         aiRequestGeneration++
         activeAiCall?.cancel()
         activeAiCall = null
-        recognizer?.cancel()
-        recognizer?.destroy()
-        listening = false
+        discardRecognizer()
         tts?.stop()
         tts?.shutdown()
         localAiEngine?.release()
