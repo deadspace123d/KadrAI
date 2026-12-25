@@ -54,8 +54,11 @@ class LocalAiEngine(context: Context) {
     }
 
     fun load(uri: String, onReady: () -> Unit, onError: (String) -> Unit) {
-        if (isLoading) return
-        isLoading = true
+        synchronized(this) {
+            if (isLoading) return
+            isLoading = true
+            isReady = false
+        }
         helper.load(
             path = uri,
             contextLength = 2048,
