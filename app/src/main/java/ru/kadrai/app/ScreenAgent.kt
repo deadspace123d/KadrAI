@@ -52,7 +52,9 @@ class ScreenAgent : AccessibilityService() {
         nodes(root, all)
         val candidates = all.filter { n -> n.isVisibleToUser && (n.isClickable || n.parent?.isClickable == true) && (!n.text.isNullOrBlank() || !n.contentDescription.isNullOrBlank()) }
         val labels = candidates.distinctBy { it.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: it.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT) }
-        val target = labels.getOrNull(index) ?: return "На экране нет пункта с таким номером."\n        val targetLabel = target.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: target.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT)\n        if (candidates.count { (it.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: it.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT)) == targetLabel } != 1) return "Этот пункт повторяется. Назови его точнее."
+        val target = labels.getOrNull(index) ?: return "На экране нет пункта с таким номером."
+        val targetLabel = target.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: target.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT)
+        if (candidates.count { (it.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: it.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT)) == targetLabel } != 1) return "Этот пункт повторяется. Назови его точнее."
         var node: AccessibilityNodeInfo? = target
         while (node != null) {
             if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Готово."
