@@ -23,6 +23,7 @@ class LocalAiEngine(context: Context) {
         private set
     private var generation = 0L
     private var releasePending = false
+    private var released = false
     private var nativeBusy = false
     private fun finishNativeOperation() {
         val releaseNow = synchronized(this) {
@@ -32,6 +33,10 @@ class LocalAiEngine(context: Context) {
         if (releaseNow) releaseNative()
     }
     private fun releaseNative() {
+        val shouldRelease = synchronized(this) {
+            if (released) false else { released = true; true }
+        }
+        if (!shouldRelease) return
         try { helper.release() } catch (_: Exception) {} finally {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
@@ -61,7 +66,7 @@ class LocalAiEngine(context: Context) {
                             completion = null
                             current
                         }
-                        finishNativeOperation()
+                        if (!isLoading) finishNativeOperation()
                         callback?.invoke(event.message)
                     }
                     else -> Unit
