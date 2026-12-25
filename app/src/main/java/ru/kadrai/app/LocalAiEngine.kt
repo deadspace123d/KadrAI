@@ -24,11 +24,14 @@ class LocalAiEngine(context: Context) {
     private var generation = 0L
     private var releasePending = false
     private var released = false
-    private var nativeBusy = false
-    private fun finishNativeOperation() {
+    private enum class Operation { IDLE, LOADING, GENERATING }
+    private var operation = Operation.IDLE
+    private fun finishNativeOperation(expected: Operation) {
         val releaseNow = synchronized(this) {
-            nativeBusy = false
-            releasePending
+            if (operation != expected) false else {
+                operation = Operation.IDLE
+                releasePending
+            }
         }
         if (releaseNow) releaseNative()
     }
@@ -55,7 +58,7 @@ class LocalAiEngine(context: Context) {
                             failure = null
                             current
                         }
-                        finishNativeOperation()
+                        finishNativeOperation(Operation.GENERATING)
                         callback?.invoke(event.fullText)
                     }
                     is LlamaHelper.LLMEvent.Error -> {
@@ -66,7 +69,7 @@ class LocalAiEngine(context: Context) {
                             completion = null
                             current
                         }
-                        if (!isLoading) finishNativeOperation()
+                        finishNativeOperation(Operation.GENERATING)
                         callback?.invoke(event.message)
                     }
                     else -> Unit
@@ -77,8 +80,8 @@ class LocalAiEngine(context: Context) {
 
     fun load(uri: String, onReady: () -> Unit, onError: (String) -> Unit) {
         val token = synchronized(this) {
-            if (isLoading || releasePending) return
-            nativeBusy = true
+            if (operation != Operation.IDLE || releasePending) return
+            operation = Operation.LOADING
             isLoading = true
             isReady = false
             ++generation
@@ -92,7 +95,7 @@ class LocalAiEngine(context: Context) {
                     true
                 }
             }
-            finishNativeOperation()
+            finishNativeOperation(Operation.LOADING)
             if (accepted) {
                 if (error == null) onReady() else onError(error)
             }
@@ -115,7 +118,7 @@ class LocalAiEngine(context: Context) {
                 !isReady -> "Локальная модель ещё не загружена."
                 completion != null || failure != null -> "Локальная модель уже обрабатывает запрос."
                 else -> {
-                    nativeBusy = true
+                    operation = Operation.GENERATING
                     completion = onComplete
                     failure = onError
                     null
@@ -138,7 +141,7 @@ class LocalAiEngine(context: Context) {
                 }
             }
             if (shouldReport) {
-                finishNativeOperation()
+                finishNativeOperation(Operation.GENERATING)
                 onError(e.message ?: "Ошибка локальной модели.")
             }
         }
@@ -152,7 +155,7 @@ class LocalAiEngine(context: Context) {
             completion = null
             failure = null
             releasePending = true
-            nativeBusy
+            operation != Operation.IDLE
         }
         // Never free native memory while the library is loading or predicting.
         // Its callback/event completes the deferred release.
