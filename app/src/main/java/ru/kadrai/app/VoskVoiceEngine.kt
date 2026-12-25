@@ -27,6 +27,8 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
     private var model: Model? = null
     private var recognizer: Recognizer? = null
     private var service: SpeechService? = null
+    private val lifecycleLock = Any()
+    private var desiredPaused = false
 
     fun start() = worker.execute {
         try {
@@ -37,12 +39,13 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
             }
             if (closed) return@execute
             val loaded = Model(dir.absolutePath)
-            if (closed) { loaded.close(); return@execute }
-            model = loaded
-            val rec = Recognizer(loaded, 16000.0f)
-            recognizer = rec
-            val speech = SpeechService(rec, 16000.0f)
-            service = speech
+            val speech = synchronized(lifecycleLock) {
+                if (closed) { loaded.close(); return@execute }
+                model = loaded
+                val rec = Recognizer(loaded, 16000.0f)
+                recognizer = rec
+                SpeechService(rec, 16000.0f).also { service = it }
+            }
             main.post {
                 if (closed) return@post
                 callback.status("Микрофон слушает непрерывно")
@@ -57,6 +60,7 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
                         if (!closed) callback.status("Микрофон слушает непрерывно")
                     }
                 })
+                speech.setPause(desiredPaused)
             }
         } catch (e: Exception) {
             main.post { if (!closed) callback.error(e.message ?: "Не удалось запустить распознавание") }
@@ -69,16 +73,21 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
         if (phrase.isNotBlank()) callback.text(phrase)
     }
 
-    fun pause(value: Boolean) { try { service?.setPause(value) } catch (_: Exception) {} }
+    fun pause(value: Boolean) = synchronized(lifecycleLock) {
+        desiredPaused = value
+        try { service?.setPause(value) } catch (_: Exception) {}
+    }
 
     fun close() {
-        closed = true
-        try { service?.stop(); service?.shutdown() } catch (_: Exception) {}
-        service = null
-        try { recognizer?.close() } catch (_: Exception) {}
-        recognizer = null
-        try { model?.close() } catch (_: Exception) {}
-        model = null
+        synchronized(lifecycleLock) {
+            closed = true
+            try { service?.stop(); service?.shutdown() } catch (_: Exception) {}
+            service = null
+            try { recognizer?.close() } catch (_: Exception) {}
+            recognizer = null
+            try { model?.close() } catch (_: Exception) {}
+            model = null
+        }
         worker.shutdownNow()
     }
 
