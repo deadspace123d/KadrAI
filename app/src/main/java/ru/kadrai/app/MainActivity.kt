@@ -146,7 +146,7 @@ class MainActivity : Activity() {
             isChecked = AiConfigStore.isOnlineEnabled(this@MainActivity)
         }
         page.addView(onlineSwitch)
-        page.addView(label("Онлайн-ИИ выключен: JARVIS не отправляет диалог своему ИИ-провайдеру. Распознавание речи зависит от системного голосового движка Android. При включении диалог передаётся выбранному провайдеру через HTTPS.", 13f).apply {
+        page.addView(label("Распознавание речи работает локально на телефоне. При первом запуске JARVIS скачает русскую модель Vosk (около 45 МБ). Онлайн-ИИ выключен: диалог не отправляется провайдеру.", 13f).apply {
             setTextColor(Color.rgb(143, 162, 190))
             setPadding(0, dp(4), 0, dp(14))
         })
