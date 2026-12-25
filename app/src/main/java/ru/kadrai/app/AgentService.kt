@@ -134,6 +134,8 @@ class AgentService : Service() {
                 speak(ScreenAgent.instance?.clickOrdinal(ordinal) ?: "Включи управление экраном в специальных возможностях.")
             }
             command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
+            isScrollDownCommand(command) -> speak(ScreenAgent.instance?.scroll(true) ?: "Включи управление экраном в специальных возможностях.")
+            isScrollUpCommand(command) -> speak(ScreenAgent.instance?.scroll(false) ?: "Включи управление экраном в специальных возможностях.")
             command.startsWith("выбери пункт ") || command.startsWith("нажми ") ||
                 command.startsWith("открой пункт ") || command.startsWith("открой раздел ") ||
                 command.startsWith("открой ") || command.startsWith("перейди в ") ||
@@ -178,6 +180,17 @@ class AgentService : Service() {
             }
             else -> if (AiConfigStore.isOnlineEnabled(this)) askOnlineAi(raw) else askLocalAi(raw)
         }
+    }
+
+    private fun isScrollDownCommand(command: String): Boolean {
+        val c = command.lowercase(Locale.ROOT).replace('ё', 'е').replace(Regex("[,!.?]+"), " ").replace(Regex("\\s+"), " ").trim()
+        return Regex("^(?:(?:джарвис )?(?:пролистай|прокрути|листани|свайпни|свайп)\\s*(?:экран|страницу|страничку)?\\s*(?:чуть чуть|немного|немножко|слегка)?\\s*(?:вниз|ниже)?|(?:опусти|сдвинь)\\s*(?:экран|страницу)?\\s*(?:вниз|ниже))$").matches(c) &&
+            (c.contains("вниз") || c.contains("ниже") || c.contains("пролистай") || c.contains("прокрути") || c.contains("листани") || c.contains("свайп"))
+    }
+
+    private fun isScrollUpCommand(command: String): Boolean {
+        val c = command.lowercase(Locale.ROOT).replace('ё', 'е').replace(Regex("[,!.?]+"), " ").replace(Regex("\\s+"), " ").trim()
+        return Regex("^(?:(?:джарвис )?(?:пролистай|прокрути|листани|свайпни|свайп)\\s*(?:экран|страницу|страничку)?\\s*(?:чуть чуть|немного|немножко|слегка)?\\s*(?:вверх|выше)|(?:подними|сдвинь)\\s*(?:экран|страницу)?\\s*(?:вверх|выше))$").matches(c)
     }
 
     private fun prepareLocalModel() {
