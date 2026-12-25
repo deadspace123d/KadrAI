@@ -26,6 +26,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var toggle: Button
+    private lateinit var screenControl: Button
     private lateinit var onlineSwitch: Switch
     private lateinit var baseUrlInput: EditText
     private lateinit var modelInput: EditText
@@ -94,7 +95,7 @@ class MainActivity : Activity() {
             }
         }
 
-        val screenControl = Button(this).apply { text = "Включить управление экраном" }
+        screenControl = Button(this).apply { text = "Включить управление экраном" }
         page.addView(screenControl, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
         screenControl.setOnClickListener {
             try {
@@ -205,6 +206,7 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); if (::status.isInitialized) refresh() }
 
     private fun refresh() {
+        if (::screenControl.isInitialized) screenControl.text = if (ScreenAgent.instance != null) "Управление экраном включено" else "Включить управление экраном"
         if (!::status.isInitialized) return
         status.text = if (AgentService.running) "● Агент активен и слушает ключевое слово" else "○ Агент выключен"
         toggle.text = if (AgentService.running) "Выключить агента" else "Запустить агента"
