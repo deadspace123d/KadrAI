@@ -57,6 +57,10 @@ class AgentService : Service() {
             aiRequestGeneration++
             activeAiCall?.cancel()
             activeAiCall = null
+            localAiEngine?.release()
+            localAiEngine = null
+            localConversation.clear()
+            prepareLocalModel()
             waitingForSpeech = false
             speak("Обработка заняла слишком много времени. Попробуй ещё раз.")
         }
@@ -80,7 +84,7 @@ class AgentService : Service() {
         val launch = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel).setContentIntent(launch).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("JARVIS активен").setContentText("Агент включён вручную").addAction(Notification.Action.Builder(null, "Выключить", stop).build()).build()
         startForeground(1, notification)
-        if (!active) { active = true; running = true; sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName)); wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU") }; prepareLocalModel(); listen() }
+        if (!active) { active = true; running = true; sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName)); wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:Agent"); wakeLock?.acquire(); tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("ru-RU"); tts?.setSpeechRate(0.94f); tts?.setPitch(0.88f) }; prepareLocalModel(); listen() }
         return START_NOT_STICKY
     }
     private fun listen() {
@@ -126,7 +130,7 @@ class AgentService : Service() {
     private fun executeCommand(raw: String) {
         reportVoiceStatus("Выполняю: $raw")
         if (raw.isBlank()) return
-        val command = raw.lowercase(Locale.ROOT)
+        val command = raw.lowercase(Locale.ROOT).replace(Regex("^(пожалуйста|можешь|не мог бы ты|давай|будь добр)\\s+"), "")
         when {
             command in setOf("что на экране", "прочитай экран", "опиши экран") -> speak(ScreenAgent.instance?.describeScreen() ?: "Включи управление экраном в специальных возможностях.")
             command in setOf("нажми первый", "выбери первый", "открой первый", "нажми первый пункт", "выбери первый пункт", "открой первый пункт", "нажми второй", "выбери второй", "открой второй", "нажми второй пункт", "выбери второй пункт", "открой второй пункт", "нажми третий", "выбери третий", "открой третий", "нажми третий пункт", "выбери третий пункт", "открой третий пункт") -> {
@@ -225,7 +229,7 @@ class AgentService : Service() {
             return
         }
         if (localConversation.isEmpty()) {
-            localConversation.add("system" to """Ты JARVIS, русскоязычный голосовой ИИ-помощник. Понимай естественную речь и контекст.
+            localConversation.add("system" to """Ты JARVIS, русскоязычный голосовой ИИ-помощник. Понимай смысл, подтекст, разговорные ошибки и контекст. Общайся естественно и коротко, как человек, а не как меню.
                 |Отвечай только одним валидным JSON без Markdown.
                 |Обычный ответ: {"kind":"answer","say":"текст"}.
                 |Действие: {"kind":"action","action":"ИМЯ","say":"подтверждение"}.
@@ -234,7 +238,7 @@ class AgentService : Service() {
                 |Определяй намерение по смыслу, не по точному совпадению слов. Разговорные синонимы и ошибки распознавания учитывай по контексту.
                 |«открой фотик», «включи фотоаппарат», «хочу сфотографировать», «сделай фотку» означают open_camera, если речь о камере телефона. Не путай с поиском фотографий.
                 |«сделай погромче» означает volume_up, «убавь звук» означает volume_down. «сколько процентов осталось» после вопроса о батарее означает tell_battery.
-                |Не выполняй неоднозначные действия по догадке. Обычные вопросы не превращай в управление телефоном.
+                |Используй предыдущие реплики для уточнения намерения. Если пользователь исправляет себя, учитывай исправление. Не выполняй неоднозначные действия по догадке. Обычные вопросы не превращай в управление телефоном.
                 |Не выдумывай факты и не утверждай, что действие выполнено заранее.""".trimMargin())
         }
         localConversation.add("user" to raw)
@@ -266,7 +270,15 @@ class AgentService : Service() {
             handler.post {
                 if (requestToken != aiRequestGeneration) return@post
                 handler.removeCallbacks(aiTimeout)
-                if (active) speak("Ошибка локального ИИ: $message")
+                if (active) {
+                    localConversation.clear()
+                    if (message.contains("уже обрабатывает")) {
+                        localAiEngine?.release()
+                        localAiEngine = null
+                        prepareLocalModel()
+                        speak("Локальная модель зависла. Перезагружаю её.")
+                    } else speak("Ошибка локального ИИ: $message")
+                }
             }
         })
     }
