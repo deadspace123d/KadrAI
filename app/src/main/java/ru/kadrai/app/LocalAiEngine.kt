@@ -59,7 +59,8 @@ class LocalAiEngine(context: Context) {
             isLoading = true
             isReady = false
         }
-        helper.load(
+        try {
+            helper.load(
             path = uri,
             contextLength = 2048,
             loaded = {
@@ -72,7 +73,14 @@ class LocalAiEngine(context: Context) {
                 isReady = false
                 onError(reason)
             }
-        )
+            )
+        } catch (e: Exception) {
+            synchronized(this) {
+                isLoading = false
+                isReady = false
+            }
+            onError(e.message ?: "Не удалось загрузить локальную модель.")
+        }
     }
 
     fun generate(prompt: String, onComplete: (String) -> Unit, onError: (String) -> Unit) {
