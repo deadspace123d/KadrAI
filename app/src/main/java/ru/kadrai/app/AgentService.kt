@@ -447,13 +447,14 @@ class AgentService : Service() {
             @Deprecated("Deprecated in Java") override fun onError(id: String?) { onDone(id) }
         })
         if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-$generation") != TextToSpeech.SUCCESS) { waitingForSpeech = false; handler.postDelayed({ listen() }, 500) }
+        val speechTimeoutMs = (12_000L + text.length * 150L).coerceAtMost(120_000L)
         handler.postDelayed({
             if (active && generation == speechGeneration && waitingForSpeech) {
                 tts?.stop()
                 waitingForSpeech = false
                 listen()
             }
-        }, 12_000L)
+        }, speechTimeoutMs)
     }
     override fun onDestroy() {
         active = false
