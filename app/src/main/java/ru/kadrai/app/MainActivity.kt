@@ -11,7 +11,6 @@ import android.provider.OpenableColumns
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
-import android.speech.SpeechRecognizer
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -218,13 +217,9 @@ class MainActivity : Activity() {
 
     private fun enable() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        if (android.os.Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            status.text = "Нужен системный офлайн-распознаватель речи (Android 12+). Облачное распознавание не используется."
-            return
-        }
         try {
             startForegroundService(Intent(this, AgentService::class.java))
-            status.text = "Запускаю агента…"
+            status.text = "Запускаю агента и офлайн-распознавание…"
         } catch (_: Exception) { status.text = "Не удалось запустить агента" }
     }
 
