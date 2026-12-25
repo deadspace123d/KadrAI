@@ -120,7 +120,6 @@ class AgentService : Service() {
                         val wake = Regex("(?iu)\\b(джарвис|джарвес|джарвиз|джервис|джервес|джарвису|джарвисом|джар вис|джар вес|жарвис|jarvis)\\b")
                         val phrase = alternatives.firstOrNull { wake.containsMatchIn(it) } ?: alternatives.firstOrNull().orEmpty()
                         reportVoiceStatus(if (phrase.isBlank()) "Речь не распознана" else "Распознано: $phrase")
-                        val wake = Regex("(?iu)\\b(джарвис|джарвес|джарвиз|джервис|джервес|джервис|джарвису|джарвисом|джар вис|джар вес|жарвис|jarvis)\\b")
                         if (commandMode && phrase.isBlank()) {
                             reportVoiceStatus("Команда не распознана, попробуй ещё раз")
                         } else if (commandMode) {
