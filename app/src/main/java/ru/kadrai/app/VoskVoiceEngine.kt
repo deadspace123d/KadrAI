@@ -47,6 +47,7 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
                 SpeechService(rec, 16000.0f).also { service = it }
             }
             main.post {
+                synchronized(lifecycleLock) {
                 if (closed) return@post
                 callback.status("Микрофон слушает непрерывно")
                 speech.startListening(object : RecognitionListener {
@@ -61,6 +62,7 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
                     }
                 })
                 speech.setPause(desiredPaused)
+                }
             }
         } catch (e: Exception) {
             main.post { if (!closed) callback.error(e.message ?: "Не удалось запустить распознавание") }
