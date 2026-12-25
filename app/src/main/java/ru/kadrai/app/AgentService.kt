@@ -70,6 +70,11 @@ class AgentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") { active = false; running = false; aiRequestGeneration++; handler.removeCallbacks(aiTimeout); activeAiCall?.cancel(); activeAiCall = null; recognizer?.cancel(); handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         if (intent?.action == "PRELOAD_MODEL") {
+            // A newly selected file replaces the previous engine and conversation.
+            localAiEngine?.release()
+            localAiEngine = null
+            localConversation.clear()
+            localModelLoadError = null
             prepareLocalModel()
             return START_NOT_STICKY
         }
