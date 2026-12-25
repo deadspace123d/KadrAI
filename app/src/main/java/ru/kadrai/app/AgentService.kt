@@ -57,12 +57,10 @@ class AgentService : Service() {
             aiRequestGeneration++
             activeAiCall?.cancel()
             activeAiCall = null
-            localAiEngine?.release()
-            localAiEngine = null
+            // Do not create a second native engine while the old inference may still run.
             localConversation.clear()
-            prepareLocalModel()
             waitingForSpeech = false
-            speak("Обработка заняла слишком много времени. Попробуй ещё раз.")
+            speak("Обработка заняла слишком много времени. Модель может ещё завершать предыдущий запрос.")
         }
     }
     override fun onBind(intent: Intent?): IBinder? = null
@@ -274,10 +272,8 @@ class AgentService : Service() {
                 if (active) {
                     localConversation.clear()
                     if (message.contains("уже обрабатывает")) {
-                        localAiEngine?.release()
-                        localAiEngine = null
-                        prepareLocalModel()
-                        speak("Локальная модель зависла. Перезагружаю её.")
+                        // The native inference owns the model until it finishes.
+                        speak("Локальная модель ещё занята предыдущим запросом. Подожди немного.")
                     } else speak("Ошибка локального ИИ: $message")
                 }
             }
