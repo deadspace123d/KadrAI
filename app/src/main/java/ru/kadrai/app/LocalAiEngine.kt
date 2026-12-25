@@ -26,6 +26,7 @@ class LocalAiEngine(context: Context) {
     private var released = false
     private enum class Operation { IDLE, LOADING, GENERATING }
     private var operation = Operation.IDLE
+    val isBusy: Boolean get() = synchronized(this) { operation != Operation.IDLE }
     private fun finishNativeOperation(expected: Operation) {
         val releaseNow = synchronized(this) {
             if (operation != expected) false else {
@@ -114,7 +115,7 @@ class LocalAiEngine(context: Context) {
     fun generate(prompt: String, onComplete: (String) -> Unit, onError: (String) -> Unit) {
         val error = synchronized(this) {
             when {
-                !isReady -> "Локальная модель ещё не загружена."
+                !isReady || releasePending || released -> "Локальная модель ещё не загружена."
                 completion != null || failure != null -> "Локальная модель уже обрабатывает запрос."
                 else -> {
                     operation = Operation.GENERATING
