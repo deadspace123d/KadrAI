@@ -50,6 +50,24 @@ class AgentService : Service() {
     private val onlineConversation = mutableListOf<OnlineAiClient.Message>()
     private val localConversation = mutableListOf<Pair<String, String>>()
     private var localAiEngine: LocalAiEngine? = null
+    private var loadedModelUri: String? = null
+    private var modelReloadGeneration = 0L
+    private fun reloadSelectedModel() {
+        val token = ++modelReloadGeneration
+        val uri = getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_uri", null) ?: return
+        if (uri == loadedModelUri && localAiEngine?.isReady == true) { reportModelStatus("Нейросеть загружена и готова"); return }
+        fun attempt() {
+            if (token != modelReloadGeneration) return
+            if (waitingForSpeech || localAiEngine?.isBusy == true) { handler.postDelayed({ attempt() }, 500); return }
+            localAiEngine?.release()
+            localAiEngine = null
+            loadedModelUri = null
+            localConversation.clear()
+            localModelLoadError = null
+            prepareLocalModel()
+        }
+        attempt()
+    }
     private var localModelLoadError: String? = null
     private var activeAiCall: Call? = null
     private var aiRequestGeneration = 0L
@@ -68,12 +86,7 @@ class AgentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") { active = false; running = false; aiRequestGeneration++; handler.removeCallbacks(aiTimeout); activeAiCall?.cancel(); activeAiCall = null; voiceEngine?.close(); voiceEngine = null; handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         if (intent?.action == "PRELOAD_MODEL") {
-            // A newly selected file replaces the previous engine and conversation.
-            localAiEngine?.release()
-            localAiEngine = null
-            localConversation.clear()
-            localModelLoadError = null
-            prepareLocalModel()
+            reloadSelectedModel()
             return START_NOT_STICKY
         }
         val channel = "jarvis_agent"
@@ -91,19 +104,22 @@ class AgentService : Service() {
         val engine = voiceEngine
         if (engine != null) { engine.pause(false); reportVoiceStatus("Микрофон слушает непрерывно"); return }
         reportVoiceStatus("Подготовка офлайн-распознавания…")
-        voiceEngine = VoskVoiceEngine(this, object : VoskVoiceEngine.Callback {
-            override fun status(value: String) { if (active) reportVoiceStatus(value) }
-            override fun text(value: String) { handler.post { if (active && !waitingForSpeech) handleRecognizedPhrase(value) } }
+        lateinit var created: VoskVoiceEngine
+        created = VoskVoiceEngine(this, object : VoskVoiceEngine.Callback {
+            override fun status(value: String) { if (active && voiceEngine === created) reportVoiceStatus(value) }
+            override fun text(value: String) { handler.post { if (active && voiceEngine === created && !waitingForSpeech) handleRecognizedPhrase(value) } }
             override fun error(value: String) {
                 handler.post {
-                    if (active) {
+                    if (active && voiceEngine === created) {
                         reportVoiceStatus("Ошибка распознавания: $value")
                         voiceEngine?.close(); voiceEngine = null
                         handler.postDelayed({ if (active && !waitingForSpeech) listen() }, 5000)
                     }
                 }
             }
-        }).also { it.start() }
+        })
+        voiceEngine = created
+        created.start()
     }
 
     private fun handleRecognizedPhrase(phrase: String) {
@@ -128,6 +144,12 @@ class AgentService : Service() {
 
     private fun executeCommand(raw: String) {
         if (!active || waitingForSpeech) return
+        try { executeCommandInternal(raw) } catch (e: Exception) {
+            speak("Не удалось выполнить команду. Попробуй ещё раз.")
+        }
+    }
+
+    private fun executeCommandInternal(raw: String) {
         reportVoiceStatus("Выполняю: $raw")
         if (raw.isBlank()) return
         handler.removeCallbacks(commandTimeout)
@@ -211,11 +233,11 @@ class AgentService : Service() {
         val uri = getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_uri", null) ?: return
         if (localAiEngine?.isReady == true || localAiEngine?.isLoading == true) return
         reportModelStatus("Загрузка модели…")
-        val engine = localAiEngine ?: LocalAiEngine(this).also { localAiEngine = it }
+        val engine = localAiEngine ?: LocalAiEngine(this).also { localAiEngine = it; loadedModelUri = uri }
         engine.load(uri, onReady = {
-            handler.post { localModelLoadError = null; reportModelStatus("Нейросеть загружена и готова") }
+            handler.post { if (localAiEngine === engine) { localModelLoadError = null; reportModelStatus("Нейросеть загружена и готова") } }
         }, onError = { reason ->
-            handler.post { localModelLoadError = reason; reportModelStatus("Ошибка загрузки: $reason") }
+            handler.post { if (localAiEngine === engine) { localModelLoadError = reason; reportModelStatus("Ошибка загрузки: $reason") } }
         })
     }
 
