@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var modelInput: EditText
     private lateinit var apiKeyInput: EditText
     private lateinit var localModelStatus: TextView
+    private lateinit var modelProgress: android.widget.ProgressBar
     private lateinit var voiceStatus: TextView
     private var selectedModelName: String? = null
 
@@ -102,6 +103,11 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(8))
         }
         page.addView(localModelStatus)
+        modelProgress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
+        page.addView(modelProgress, LinearLayout.LayoutParams(-1, dp(8)))
         voiceStatus = label("Голос: микрофон выключен", 13f).apply {
             setTextColor(Color.rgb(143, 162, 190))
             setPadding(0, dp(4), 0, dp(8))
@@ -194,6 +200,7 @@ class MainActivity : Activity() {
         val name = selectedModelName ?: "Модель не выбрана"
         localModelStatus.text = if (selectedModelName == null) name else "$name\n${AgentService.modelStatus}"
         voiceStatus.text = "Голос: ${AgentService.voiceStatus}"
+        modelProgress.visibility = if (AgentService.running && AgentService.modelStatus.startsWith("Загрузка модели")) View.VISIBLE else View.GONE
     }
 
     private fun enable() {
