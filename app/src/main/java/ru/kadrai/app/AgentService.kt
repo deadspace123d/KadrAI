@@ -94,10 +94,24 @@ class AgentService : Service() {
                             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Распознаватель занят"
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
                             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Ошибка службы распознавания"
+                            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "Русский язык не поддерживается службой распознавания"
+                            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Скачай русский язык для офлайн-распознавания"
+                            SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "Служба распознавания отключилась"
                             else -> "Ошибка распознавания ($error)"
                         }
                         reportVoiceStatus(reason)
-                        handler.postDelayed(retry, if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 5000 else 3000)
+                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                            active = false
+                            running = false
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                            return
+                        }
+                        handler.postDelayed(retry, when (error) {
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> 5000L
+                            SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> 10000L
+                            else -> 3000L
+                        })
                     }
                     override fun onResults(results: Bundle?) {
                         if (recognizer !== r || !active) return
@@ -105,7 +119,9 @@ class AgentService : Service() {
                         val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                         reportVoiceStatus(if (phrase.isBlank()) "Речь не распознана" else "Распознано: $phrase")
                         val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
-                        if (commandMode) {
+                        if (commandMode && phrase.isBlank()) {
+                            reportVoiceStatus("Команда не распознана, попробуй ещё раз")
+                        } else if (commandMode) {
                             commandMode = false
                             handler.removeCallbacks(commandTimeout)
                             getSystemService(NotificationManager::class.java).cancel(2)
