@@ -271,8 +271,7 @@ class AgentService : Service() {
                 append(if (role == "system") "System" else if (role == "user") "User" else "Assistant")
                 append(": ")
                 append(content)
-                append("
-")
+                append("\n")
             }
             append("Assistant: ")
         }
