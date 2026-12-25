@@ -26,7 +26,7 @@ class ScreenAgent : AccessibilityService() {
         nodes(root, all)
         val query = label.lowercase(Locale.ROOT).trim(' ', '«', '»', '"')
         if (query.isBlank()) return "Уточни, какой пункт нажать."
-        val matches = all.filter { n -> listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).any { it.equals(query, true) } }
+        val matches = all.filter { n -> n.isVisibleToUser && listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).any { it.trim().equals(query, true) } }
         if (matches.size != 1) return if (matches.isEmpty()) "Не нашёл пункт $query на экране." else "Нашёл несколько пунктов $query. Уточни, какой выбрать."
         var node: AccessibilityNodeInfo? = matches.first()
         while (node != null) {
@@ -51,8 +51,8 @@ class ScreenAgent : AccessibilityService() {
         val all = mutableListOf<AccessibilityNodeInfo>()
         nodes(root, all)
         val candidates = all.filter { n -> n.isVisibleToUser && (n.isClickable || n.parent?.isClickable == true) && (!n.text.isNullOrBlank() || !n.contentDescription.isNullOrBlank()) }
-        val labels = candidates.distinctBy { it.text?.toString() ?: it.contentDescription?.toString() }
-        val target = labels.getOrNull(index) ?: return "На экране нет пункта с таким номером."
+        val labels = candidates.distinctBy { it.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: it.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT) }
+        val target = labels.getOrNull(index) ?: return "На экране нет пункта с таким номером."\n        val targetLabel = target.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: target.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT)\n        if (candidates.count { (it.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: it.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT)) == targetLabel } != 1) return "Этот пункт повторяется. Назови его точнее."
         var node: AccessibilityNodeInfo? = target
         while (node != null) {
             if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Готово."
