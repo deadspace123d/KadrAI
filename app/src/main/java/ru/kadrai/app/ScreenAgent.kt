@@ -14,7 +14,11 @@ class ScreenAgent : AccessibilityService() {
 
     private fun nodes(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
         out.add(node)
-        for (i in 0 until node.childCount) node.getChild(i)?.let { nodes(it, out) }
+        if (out.size >= 300) return
+        for (i in 0 until node.childCount) {
+            if (out.size >= 300) break
+            node.getChild(i)?.let { nodes(it, out) }
+        }
     }
     fun clickLabel(label: String): String {
         val root = rootInActiveWindow ?: return "Не удалось прочитать экран."
@@ -25,6 +29,31 @@ class ScreenAgent : AccessibilityService() {
         val matches = all.filter { n -> listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).any { it.equals(query, true) } }
         if (matches.size != 1) return if (matches.isEmpty()) "Не нашёл пункт $query на экране." else "Нашёл несколько пунктов $query. Уточни, какой выбрать."
         var node: AccessibilityNodeInfo? = matches.first()
+        while (node != null) {
+            if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Готово."
+            node = node.parent
+        }
+        return "Этот пункт нельзя нажать."
+    }
+    fun describeScreen(): String {
+        val root = rootInActiveWindow ?: return "Не удалось прочитать экран."
+        val all = mutableListOf<AccessibilityNodeInfo>()
+        nodes(root, all)
+        val labels = all.asSequence()
+            .filter { it.isVisibleToUser }
+            .mapNotNull { it.text?.toString()?.trim()?.takeIf { text -> text.isNotEmpty() } ?: it.contentDescription?.toString()?.trim()?.takeIf { text -> text.isNotEmpty() } }
+            .distinct().take(12).toList()
+        return if (labels.isEmpty()) "На экране нет доступных подписей." else "На экране: " + labels.joinToString(", ")
+    }
+    fun clickOrdinal(index: Int): String {
+        if (index !in 0..11) return "Назови номер от одного до двенадцати."
+        val root = rootInActiveWindow ?: return "Не удалось прочитать экран."
+        val all = mutableListOf<AccessibilityNodeInfo>()
+        nodes(root, all)
+        val candidates = all.filter { n -> n.isVisibleToUser && (n.isClickable || n.parent?.isClickable == true) && (!n.text.isNullOrBlank() || !n.contentDescription.isNullOrBlank()) }
+        val labels = candidates.distinctBy { it.text?.toString() ?: it.contentDescription?.toString() }
+        val target = labels.getOrNull(index) ?: return "На экране нет пункта с таким номером."
+        var node: AccessibilityNodeInfo? = target
         while (node != null) {
             if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Готово."
             node = node.parent
