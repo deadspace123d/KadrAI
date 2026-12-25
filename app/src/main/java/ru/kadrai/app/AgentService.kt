@@ -98,7 +98,6 @@ class AgentService : Service() {
     }
     private fun listen() {
         if (!active || waitingForSpeech || listening) return
-        handler.removeCallbacks(retry)
         if (wakeLock?.isHeld == false) {
             try { wakeLock?.acquire() } catch (_: Exception) {}
         }
@@ -316,9 +315,7 @@ class AgentService : Service() {
         val requestToken = ++aiRequestGeneration
         handler.removeCallbacks(aiTimeout)
         handler.postDelayed(aiTimeout, 60_000L)
-        handler.removeCallbacks(retry)
-        if (listening) recognizer?.cancel()
-        listening = false
+        voiceEngine?.pause(true)
         reportVoiceStatus("Нейросеть обрабатывает: $raw")
         engine.generate(prompt, onComplete = { response ->
             handler.post {
@@ -371,9 +368,7 @@ class AgentService : Service() {
         val requestToken = ++aiRequestGeneration
         handler.removeCallbacks(aiTimeout)
         handler.postDelayed(aiTimeout, 60_000L)
-        handler.removeCallbacks(retry)
-        if (listening) recognizer?.cancel()
-        listening = false
+        voiceEngine?.pause(true)
         activeAiCall = OnlineAiClient.send(this, onlineConversation, object : OnlineAiClient.Listener {
             override fun onResponse(text: String) {
                 handler.post {
@@ -473,7 +468,6 @@ class AgentService : Service() {
     private fun speak(text: String) {
         reportVoiceStatus("Ответ: $text")
         val generation = ++speechGeneration
-        handler.removeCallbacks(retry)
         waitingForSpeech = true
         // Do not cancel and then reuse the same SpeechRecognizer instance.
         discardRecognizer()
