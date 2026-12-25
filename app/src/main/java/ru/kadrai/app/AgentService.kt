@@ -38,11 +38,7 @@ class AgentService : Service() {
     private val commandTimeout = Runnable { commandMode = false; getSystemService(NotificationManager::class.java).cancel(2) }
     private var commandMode = false
     private var speechGeneration = 0
-    private fun enterCommandMode() {
-        commandMode = true
-        handler.removeCallbacks(commandTimeout)
-        handler.postDelayed(commandTimeout, 30_000L)
-    }
+    private fun enterCommandMode() { commandMode = true }
     private fun leaveCommandMode() {
         commandMode = false
         handler.removeCallbacks(commandTimeout)
@@ -135,7 +131,6 @@ class AgentService : Service() {
         reportVoiceStatus("Выполняю: $raw")
         if (raw.isBlank()) return
         handler.removeCallbacks(commandTimeout)
-        if (commandMode) handler.postDelayed(commandTimeout, 30_000L)
         val command = raw.lowercase(Locale.ROOT).replace(Regex("^(пожалуйста|можешь|не мог бы ты|давай|будь добр)\\s+"), "")
         when {
             command in setOf("что на экране", "прочитай экран", "опиши экран") -> speak(ScreenAgent.instance?.describeScreen() ?: "Включи управление экраном в специальных возможностях.")
@@ -144,8 +139,8 @@ class AgentService : Service() {
                 speak(ScreenAgent.instance?.clickOrdinal(ordinal) ?: "Включи управление экраном в специальных возможностях.")
             }
             command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
-            isScrollDownCommand(command) -> speak(ScreenAgent.instance?.scroll(true) ?: "Включи управление экраном в специальных возможностях.")
-            isScrollUpCommand(command) -> speak(ScreenAgent.instance?.scroll(false) ?: "Включи управление экраном в специальных возможностях.")
+            isScrollDownCommand(command.trimEnd('.', '!', '?', ',')) -> speak(ScreenAgent.instance?.scroll(true) ?: "Включи управление экраном в специальных возможностях.")
+            isScrollUpCommand(command.trimEnd('.', '!', '?', ',')) -> speak(ScreenAgent.instance?.scroll(false) ?: "Включи управление экраном в специальных возможностях.")
             command.contains("открой телефонную книгу") || command.contains("открой контакты") -> open(Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI))
             command in setOf("открой настройки", "открой приложение настройки", "перейди в настройки", "зайди в настройки", "запусти настройки", "покажи настройки") -> open(Intent(Settings.ACTION_SETTINGS))
             command in setOf("открой о телефоне", "открой пункт о телефоне", "открой раздел о телефоне", "перейди в о телефоне", "покажи о телефоне") -> open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
@@ -426,10 +421,10 @@ class AgentService : Service() {
         voiceEngine?.pause(true)
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { handler.post { if (active && generation == speechGeneration) { waitingForSpeech = false; listen() } } }
+            override fun onDone(id: String?) { handler.post { if (id == "jarvis-$generation" && active && generation == speechGeneration) { waitingForSpeech = false; listen() } } }
             @Deprecated("Deprecated in Java") override fun onError(id: String?) { onDone(id) }
         })
-        if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis") != TextToSpeech.SUCCESS) { waitingForSpeech = false; handler.postDelayed({ listen() }, 500) }
+        if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-$generation") != TextToSpeech.SUCCESS) { waitingForSpeech = false; handler.postDelayed({ listen() }, 500) }
         handler.postDelayed({
             if (active && generation == speechGeneration && waitingForSpeech) {
                 tts?.stop()
