@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var modelInput: EditText
     private lateinit var apiKeyInput: EditText
     private lateinit var localModelStatus: TextView
+    private lateinit var voiceStatus: TextView
     private var selectedModelName: String? = null
 
     private val receiver = object : BroadcastReceiver() {
@@ -187,6 +188,7 @@ class MainActivity : Activity() {
         toggle.text = if (AgentService.running) "Выключить агента" else "Запустить агента"
         val name = selectedModelName ?: "Модель не выбрана"
         localModelStatus.text = if (selectedModelName == null) name else "$name\n${AgentService.modelStatus}"
+        voiceStatus.text = "Голос: ${AgentService.voiceStatus}"
     }
 
     private fun enable() {
