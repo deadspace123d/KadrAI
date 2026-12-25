@@ -20,41 +20,78 @@ class ScreenAgent : AccessibilityService() {
             node.getChild(i)?.let { nodes(it, out) }
         }
     }
+
+    private fun normalize(value: String): String = value.lowercase(Locale.ROOT)
+        .replace('ё', 'е')
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+
+    private fun aliases(query: String): Set<String> {
+        val q = normalize(query)
+        val result = linkedSetOf(q)
+        when {
+            q.contains("телефон") || q.contains("устройств") || q.contains("андроид") ||
+                q.contains("верси") || q.contains("сведени") || q.contains("информац") -> {
+                result += listOf("о телефоне", "об устройстве", "информация о телефоне",
+                    "сведения о телефоне", "информация об устройстве", "версия android",
+                    "версия андроид", "состояние телефона", "about phone").map(::normalize)
+            }
+            q.contains("экран") || q.contains("диспле") -> result += listOf("дисплей", "экран").map(::normalize)
+            q.contains("приложен") -> result += listOf("приложения", "список приложений").map(::normalize)
+            q.contains("батар") || q.contains("аккумулятор") -> result += listOf("батарея", "аккумулятор").map(::normalize)
+            q.contains("памят") || q.contains("хранилищ") -> result += listOf("память", "хранилище").map(::normalize)
+        }
+        return result.filter { it.isNotBlank() }.toSet()
+    }
+
     fun clickLabel(label: String): String {
         val root = rootInActiveWindow ?: return "Не удалось прочитать экран."
         val all = mutableListOf<AccessibilityNodeInfo>()
         nodes(root, all)
-        val query = label.lowercase(Locale.ROOT).trim(' ', '«', '»', '"')
+        val query = normalize(label)
         if (query.isBlank()) return "Уточни, какой пункт нажать."
-        val matches = all.filter { n -> n.isVisibleToUser && listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).any { it.trim().equals(query, true) } }
-        if (matches.size != 1) return if (matches.isEmpty()) "Не нашёл пункт $query на экране." else "Нашёл несколько пунктов $query. Уточни, какой выбрать."
-        var node: AccessibilityNodeInfo? = matches.first()
+        val targets = aliases(query)
+        val candidates = all.filter { n ->
+            n.isVisibleToUser && listOfNotNull(n.text?.toString(), n.contentDescription?.toString())
+                .map(::normalize).any { text ->
+                    text in targets || targets.any { alias -> alias.length >= 5 && (text.contains(alias) || alias.contains(text) && text.length >= 5) }
+                }
+        }
+        val unique = candidates.distinctBy { n ->
+            normalize(n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() })
+        }
+        if (unique.size != 1) return if (unique.isEmpty()) "Не нашёл пункт «$label» на экране. Скажи «что на экране», чтобы я увидел названия." else "Нашёл несколько похожих пунктов. Уточни название."
+        var node: AccessibilityNodeInfo? = unique.first()
         while (node != null) {
             if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Готово."
             node = node.parent
         }
         return "Этот пункт нельзя нажать."
     }
+
     fun describeScreen(): String {
         val root = rootInActiveWindow ?: return "Не удалось прочитать экран."
         val all = mutableListOf<AccessibilityNodeInfo>()
         nodes(root, all)
-        val labels = all.asSequence()
-            .filter { it.isVisibleToUser }
-            .mapNotNull { it.text?.toString()?.trim()?.takeIf { text -> text.isNotEmpty() } ?: it.contentDescription?.toString()?.trim()?.takeIf { text -> text.isNotEmpty() } }
-            .distinct().take(12).toList()
+        val labels = all.asSequence().filter { it.isVisibleToUser }
+            .mapNotNull { it.text?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() }
+                ?: it.contentDescription?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .distinct().take(16).toList()
         return if (labels.isEmpty()) "На экране нет доступных подписей." else "На экране: " + labels.joinToString(", ")
     }
+
     fun clickOrdinal(index: Int): String {
         if (index !in 0..11) return "Назови номер от одного до двенадцати."
         val root = rootInActiveWindow ?: return "Не удалось прочитать экран."
         val all = mutableListOf<AccessibilityNodeInfo>()
         nodes(root, all)
         val candidates = all.filter { n -> n.isVisibleToUser && (n.isClickable || n.parent?.isClickable == true) && (!n.text.isNullOrBlank() || !n.contentDescription.isNullOrBlank()) }
-        val labels = candidates.distinctBy { it.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: it.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT) }
+        val labels = candidates.distinctBy { normalize(it.text?.toString().orEmpty().ifBlank { it.contentDescription?.toString().orEmpty() }) }
         val target = labels.getOrNull(index) ?: return "На экране нет пункта с таким номером."
-        val targetLabel = target.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: target.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT)
-        if (candidates.count { (it.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: it.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT)) == targetLabel } != 1) return "Этот пункт повторяется. Назови его точнее."
+        val targetLabel = normalize(target.text?.toString().orEmpty().ifBlank { target.contentDescription?.toString().orEmpty() })
+        if (candidates.count { normalize(it.text?.toString().orEmpty().ifBlank { it.contentDescription?.toString().orEmpty() }) == targetLabel } != 1)
+            return "Этот пункт повторяется. Назови его точнее."
         var node: AccessibilityNodeInfo? = target
         while (node != null) {
             if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Готово."
@@ -62,5 +99,6 @@ class ScreenAgent : AccessibilityService() {
         }
         return "Этот пункт нельзя нажать."
     }
+
     fun back(): String = if (performGlobalAction(GLOBAL_ACTION_BACK)) "Готово." else "Не удалось вернуться назад."
 }
