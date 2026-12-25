@@ -22,6 +22,20 @@ class LocalAiEngine(context: Context) {
     @Volatile var isLoading = false
         private set
     private var generation = 0L
+    private var releasePending = false
+    private var nativeBusy = false
+    private fun finishNativeOperation() {
+        val releaseNow = synchronized(this) {
+            nativeBusy = false
+            releasePending
+        }
+        if (releaseNow) releaseNative()
+    }
+    private fun releaseNative() {
+        try { helper.release() } catch (_: Exception) {} finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
     @Volatile private var completion: ((String) -> Unit)? = null
     @Volatile private var failure: ((String) -> Unit)? = null
 
@@ -36,6 +50,7 @@ class LocalAiEngine(context: Context) {
                             failure = null
                             current
                         }
+                        finishNativeOperation()
                         callback?.invoke(event.fullText)
                     }
                     is LlamaHelper.LLMEvent.Error -> {
@@ -46,6 +61,7 @@ class LocalAiEngine(context: Context) {
                             completion = null
                             current
                         }
+                        finishNativeOperation()
                         callback?.invoke(event.message)
                     }
                     else -> Unit
@@ -56,7 +72,8 @@ class LocalAiEngine(context: Context) {
 
     fun load(uri: String, onReady: () -> Unit, onError: (String) -> Unit) {
         val token = synchronized(this) {
-            if (isLoading) return
+            if (isLoading || releasePending) return
+            nativeBusy = true
             isLoading = true
             isReady = false
             ++generation
@@ -70,6 +87,7 @@ class LocalAiEngine(context: Context) {
                     true
                 }
             }
+            finishNativeOperation()
             if (accepted) {
                 if (error == null) onReady() else onError(error)
             }
@@ -92,6 +110,7 @@ class LocalAiEngine(context: Context) {
                 !isReady -> "Локальная модель ещё не загружена."
                 completion != null || failure != null -> "Локальная модель уже обрабатывает запрос."
                 else -> {
+                    nativeBusy = true
                     completion = onComplete
                     failure = onError
                     null
@@ -113,23 +132,25 @@ class LocalAiEngine(context: Context) {
                     true
                 }
             }
-            if (shouldReport) onError(e.message ?: "Ошибка локальной модели.")
+            if (shouldReport) {
+                finishNativeOperation()
+                onError(e.message ?: "Ошибка локальной модели.")
+            }
         }
     }
 
     fun release() {
-        synchronized(this) {
+        val defer = synchronized(this) {
             generation++
             isReady = false
             isLoading = false
             completion = null
             failure = null
+            releasePending = true
+            nativeBusy
         }
-        try {
-            helper.abort()
-        } finally {
-            helper.release()
-            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-        }
+        // Never free native memory while the library is loading or predicting.
+        // Its callback/event completes the deferred release.
+        if (!defer) releaseNative()
     }
 }
