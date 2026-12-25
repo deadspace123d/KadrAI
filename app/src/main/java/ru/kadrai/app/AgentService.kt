@@ -15,13 +15,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.speech.SpeechRecognizer
-import android.speech.RecognizerIntent
-import android.speech.RecognitionListener
 import okhttp3.Call
 
 class AgentService : Service() {
-    private var recognizer: SpeechRecognizer? = null
+    private var voiceEngine: VoskVoiceEngine? = null
     private val handler = Handler(Looper.getMainLooper())
     companion object {
         @Volatile var running = false; private set
@@ -33,21 +30,11 @@ class AgentService : Service() {
         voiceStatus = value
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
     }
-    private var listening = false
-    // Discard completed sessions: Android speech services may leave a recognizer stuck after errors.
-    private fun discardRecognizer(expected: SpeechRecognizer? = null) {
-        val current = recognizer ?: return
-        if (expected != null && current !== expected) return
-        recognizer = null
-        listening = false
-        try { current.destroy() } catch (_: Exception) {}
-    }
     private fun reportModelStatus(value: String) {
         modelStatus = value
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
     }
     private var active = false
-    private val retry = Runnable { listen() }
     private val commandTimeout = Runnable { commandMode = false; getSystemService(NotificationManager::class.java).cancel(2) }
     private var commandMode = false
     private var speechGeneration = 0
@@ -76,7 +63,7 @@ class AgentService : Service() {
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") { active = false; running = false; aiRequestGeneration++; handler.removeCallbacks(aiTimeout); activeAiCall?.cancel(); activeAiCall = null; if (listening) recognizer?.cancel(); handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "STOP") { active = false; running = false; aiRequestGeneration++; handler.removeCallbacks(aiTimeout); activeAiCall?.cancel(); activeAiCall = null; voiceEngine?.close(); voiceEngine = null; handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         if (intent?.action == "PRELOAD_MODEL") {
             // A newly selected file replaces the previous engine and conversation.
             localAiEngine?.release()
@@ -97,116 +84,45 @@ class AgentService : Service() {
         return START_NOT_STICKY
     }
     private fun listen() {
-        if (!active || waitingForSpeech || listening) return
-        if (wakeLock?.isHeld == false) {
-            try { wakeLock?.acquire() } catch (_: Exception) {}
-        }
-        try {
-            if (android.os.Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                active = false
-                running = false
-                reportVoiceStatus("Офлайн-распознавание речи недоступно")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-            recognizer = (recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(this)).also { r ->
-                r.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { reportVoiceStatus("Микрофон слушает") }
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
-                    override fun onError(error: Int) {
-                        if (recognizer !== r) return
-                        discardRecognizer(r)
-                        if (waitingForSpeech || !active) return
-                        val reason = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Речь не распознана"
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Распознаватель занят"
-                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
-                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Ошибка службы распознавания"
-                            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "Русский язык не поддерживается службой распознавания"
-                            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Скачай русский язык для офлайн-распознавания"
-                            SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "Служба распознавания отключилась"
-                            else -> "Ошибка распознавания ($error)"
-                        }
-                        reportVoiceStatus(reason)
-                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
-                            active = false
-                            running = false
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
-                            return
-                        }
-                        handler.postDelayed(retry, when (error) {
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> 5000L
-                            SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> 10000L
-                            else -> 3000L
-                        })
+        if (!active || waitingForSpeech) return
+        val engine = voiceEngine
+        if (engine != null) { engine.pause(false); reportVoiceStatus("Микрофон слушает непрерывно"); return }
+        reportVoiceStatus("Подготовка офлайн-распознавания…")
+        voiceEngine = VoskVoiceEngine(this, object : VoskVoiceEngine.Callback {
+            override fun status(value: String) { if (active) reportVoiceStatus(value) }
+            override fun text(value: String) { handler.post { if (active && !waitingForSpeech) handleRecognizedPhrase(value) } }
+            override fun error(value: String) {
+                handler.post {
+                    if (active) {
+                        reportVoiceStatus("Ошибка распознавания: $value")
+                        voiceEngine?.close(); voiceEngine = null
+                        handler.postDelayed({ if (active && !waitingForSpeech) listen() }, 5000)
                     }
-                    override fun onResults(results: Bundle?) {
-                        if (recognizer !== r || !active) return
-                        discardRecognizer(r)
-                        val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                        val wake = Regex("(?iu)\\b(джарвис|джарвес|джарвиз|джервис|джервес|джарвису|джарвисом|джар вис|джар вес|жарвис|jarvis)\\b")
-                        val phrase = alternatives.firstOrNull { wake.containsMatchIn(it) } ?: alternatives.firstOrNull().orEmpty()
-                        reportVoiceStatus(if (phrase.isBlank()) "Речь не распознана" else "Распознано: $phrase")
-                        if (commandMode && phrase.isBlank()) {
-                            reportVoiceStatus("Команда не распознана, попробуй ещё раз")
-                        } else if (commandMode) {
-                            handler.removeCallbacks(commandTimeout)
-                            getSystemService(NotificationManager::class.java).cancel(2)
-                            executeCommand(phrase.replaceFirst(wake, "").trim(' ', ',', '.', '!', ':'))
-                        } else if (wake.containsMatchIn(phrase)) {
-                            enterCommandMode()
-                            val command = phrase.substring(wake.find(phrase)?.range?.last?.plus(1) ?: 0).trim(' ', ',', '.', '!', ':')
-                            if (command.isNotEmpty()) executeCommand(command) else {
-                                enterCommandMode()
-                                handler.removeCallbacks(commandTimeout)
-                                // Диалог остаётся активным до команды отбоя.
-                                getSystemService(NotificationManager::class.java).notify(
-                                    2,
-                                    Notification.Builder(this@AgentService, "jarvis_agent")
-                                        .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                                        .setContentTitle("JARVIS")
-                                        .setContentText("Слушаю команду")
-                                        .build()
-                                )
-                            }
-                        }
-                        if (active && !waitingForSpeech) handler.postDelayed(retry, 350)
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-                val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                    // Keep one recognition session open through ordinary pauses. This avoids
-                    // repeatedly opening/closing the microphone and reduces system start beeps.
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000)
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000)
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500)
-                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                listening = true
-                r.startListening(request)
+                }
             }
-        } catch (_: SecurityException) {
-            discardRecognizer()
-            listening = false
-            reportVoiceStatus("Нет разрешения на микрофон")
-            active = false
-            running = false
-            stopSelf()
-        } catch (e: Exception) {
-            discardRecognizer()
-            listening = false
-            reportVoiceStatus("Не удалось запустить распознавание: ${e.message ?: "ошибка"}")
-            if (active) handler.postDelayed(retry, 1500)
+        }).also { it.start() }
+    }
+
+    private fun handleRecognizedPhrase(phrase: String) {
+        if (!active || waitingForSpeech) return
+        val wake = Regex("(?iu)\\b(джарвис|джарвес|джарвиз|джервис|джервес|джарвису|джарвисом|джар вис|джар вес|жарвис|jarvis)\\b")
+        reportVoiceStatus(if (phrase.isBlank()) "Речь не распознана" else "Распознано: $phrase")
+        if (commandMode) {
+            if (phrase.isBlank()) { reportVoiceStatus("Команда не распознана, попробуй ещё раз"); return }
+            handler.removeCallbacks(commandTimeout)
+            getSystemService(NotificationManager::class.java).cancel(2)
+            executeCommand(phrase.replaceFirst(wake, "").trim(' ', ',', '.', '!', ':'))
+        } else if (wake.containsMatchIn(phrase)) {
+            enterCommandMode()
+            val command = phrase.substring(wake.find(phrase)?.range?.last?.plus(1) ?: 0).trim(' ', ',', '.', '!', ':')
+            if (command.isNotEmpty()) executeCommand(command) else {
+                getSystemService(NotificationManager::class.java).notify(2,
+                    Notification.Builder(this, "jarvis_agent").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                        .setContentTitle("JARVIS").setContentText("Слушаю команду").build())
+            }
         }
     }
+
     private fun executeCommand(raw: String) {
         reportVoiceStatus("Выполняю: $raw")
         if (raw.isBlank()) return
@@ -469,8 +385,7 @@ class AgentService : Service() {
         reportVoiceStatus("Ответ: $text")
         val generation = ++speechGeneration
         waitingForSpeech = true
-        // Do not cancel and then reuse the same SpeechRecognizer instance.
-        discardRecognizer()
+        voiceEngine?.pause(true)
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(id: String?) {}
             override fun onDone(id: String?) { handler.post { if (active && generation == speechGeneration) { waitingForSpeech = false; listen() } } }
@@ -487,7 +402,8 @@ class AgentService : Service() {
         aiRequestGeneration++
         activeAiCall?.cancel()
         activeAiCall = null
-        discardRecognizer()
+        voiceEngine?.close()
+        voiceEngine = null
         tts?.stop()
         tts?.shutdown()
         localAiEngine?.release()
