@@ -136,6 +136,14 @@ class AgentService : Service() {
             command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
             isScrollDownCommand(command) -> speak(ScreenAgent.instance?.scroll(true) ?: "Включи управление экраном в специальных возможностях.")
             isScrollUpCommand(command) -> speak(ScreenAgent.instance?.scroll(false) ?: "Включи управление экраном в специальных возможностях.")
+            command.contains("открой телефонную книгу") || command.contains("открой контакты") -> open(Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI))
+            command.contains("открой настройки") -> open(Intent(Settings.ACTION_SETTINGS))
+            command.contains("открой wi-fi") || command.contains("открой вайфай") -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
+            command.contains("открой bluetooth") || command.contains("открой блютуз") -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            command.contains("открой камеру") -> open(Intent("android.media.action.IMAGE_CAPTURE"))
+            command.contains("открой youtube") || command.contains("открой ютуб") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+            command.contains("открой браузер") || command.contains("открой интернет") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+            command in setOf("домой", "на главный экран", "выведи на главный экран", "вернись на главный экран") -> open(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
             command.startsWith("выбери пункт ") || command.startsWith("нажми ") ||
                 command.startsWith("открой пункт ") || command.startsWith("открой раздел ") ||
                 command.startsWith("открой ") || command.startsWith("перейди в ") ||
@@ -146,11 +154,6 @@ class AgentService : Service() {
                 speak(ScreenAgent.instance?.clickLabel(label) ?: "Включи управление экраном в специальных возможностях.")
             }
             command.matches(Regex("^(джарвис[, ]*)?(отбой|спать|отмена|стоп)[.! ]*$")) -> { leaveCommandMode(); speak("Перехожу в режим ожидания.") }
-            command.contains("открой телефонную книгу") || command.contains("открой контакты") -> open(Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI))
-            command.contains("открой настройки") -> open(Intent(Settings.ACTION_SETTINGS))
-            command.contains("открой wi-fi") || command.contains("открой вайфай") -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
-            command.contains("открой bluetooth") || command.contains("открой блютуз") -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-            command.contains("открой камеру") -> open(Intent("android.media.action.IMAGE_CAPTURE"))
             command.contains("который час") || command.contains("сколько времени") -> speak("Сейчас " + java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date()))
             command.contains("какая дата") || command.contains("какое сегодня число") || command.contains("сегодняшняя дата") -> speak(java.text.SimpleDateFormat("d MMMM yyyy года", Locale.forLanguageTag("ru-RU")).format(java.util.Date()))
             command.contains("заряд батареи") || command.contains("сколько батареи") || command.contains("уровень заряда") -> {
@@ -159,8 +162,6 @@ class AgentService : Service() {
                 speak(if (battery in 0..100) "Заряд батареи $battery процентов" else "Не удалось определить заряд батареи")
             }
             command.contains("помощь") || command.contains("что ты умеешь") || command.contains("список команд") -> speak("Я умею открывать настройки, Wi-Fi, Bluetooth, камеру, YouTube и браузер; сообщать время, дату и заряд батареи; управлять громкостью и искать информацию в интернете.")
-            command.contains("открой youtube") || command.contains("открой ютуб") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
-            command.contains("открой браузер") || command.contains("открой интернет") -> open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
             command.contains("громче") || command.contains("прибавь звук") || command.contains("добавь звук") || command.contains("увеличь звук") || command.contains("увеличь громкость") -> {
                 (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
