@@ -32,7 +32,7 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
         try {
             val dir = File(app.filesDir, "vosk-model-ru")
             if (!File(dir, "am/final.mdl").isFile) {
-                main.post { if (!closed) callback.status("Загрузка русского распознавания (45 МБ)…") }
+                main.post { if (!closed) callback.status("Загрузка распознавателя: 0.0 / определяется…") }
                 downloadModel(dir)
             }
             if (closed) return@execute
