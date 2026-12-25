@@ -86,25 +86,54 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
         val zip = File(app.cacheDir, "vosk-ru.zip")
         val connection = URL(MODEL_URL).openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = 20000
-            connection.readTimeout = 60000
+            connection.connectTimeout = 15000
+            connection.readTimeout = 15000
             connection.instanceFollowRedirects = true
+            connection.setRequestProperty("Accept-Encoding", "identity")
             connection.connect()
-            if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode} при загрузке модели")
+            val code = connection.responseCode
+            if (code !in 200..299) error("HTTP $code при загрузке модели")
+            val total = connection.contentLengthLong
+            var received = 0L
+            var lastUpdate = 0L
+            val startedAt = System.currentTimeMillis()
             connection.inputStream.use { input ->
                 FileOutputStream(zip).use { output ->
                     val b = ByteArray(65536)
                     while (true) {
                         if (closed) throw InterruptedException("Загрузка остановлена")
-                        val n = input.read(b); if (n < 0) break
+                        val n = input.read(b)
+                        if (n < 0) break
                         output.write(b, 0, n)
+                        received += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastUpdate >= 250L) {
+                            lastUpdate = now
+                            val elapsed = (now - startedAt).coerceAtLeast(1L) / 1000.0
+                            val speed = received / elapsed
+                            val downloaded = "%.1f".format(java.util.Locale.US, received / 1048576.0)
+                            val size = if (total > 0) "%.1f".format(java.util.Locale.US, total / 1048576.0) else "?"
+                            val percent = if (total > 0) " (${(received * 100 / total).coerceIn(0, 100)}%)" else ""
+                            val eta = if (total > received && speed > 0) {
+                                val seconds = ((total - received) / speed).toLong()
+                                val minutes = seconds / 60
+                                if (minutes > 0) " · осталось ${minutes}м ${seconds % 60}с" else " · осталось ${seconds}с"
+                            } else ""
+                            val rate = "%.1f".format(java.util.Locale.US, speed / 1048576.0)
+                            val message = "Загрузка распознавателя: $downloaded / $size МБ$percent · $rate МБ/с$eta"
+                            main.post { if (!closed) callback.status(message) }
+                        }
                     }
                 }
             }
+            if (total > 0 && received != total) error("Загрузка прервалась: получено ${received / 1048576} из ${total / 1048576} МБ")
+            val downloadedTotal = "%.1f".format(java.util.Locale.US, received / 1048576.0)
+            main.post { if (!closed) callback.status("Архив скачан: $downloadedTotal МБ. Распаковка…") }
         } finally { connection.disconnect() }
         val staging = File(app.filesDir, "vosk-extracting")
         staging.deleteRecursively(); staging.mkdirs()
         try {
+            main.post { if (!closed) callback.status("Распаковка русского распознавателя…") }
             ZipInputStream(BufferedInputStream(FileInputStream(zip))).use { input ->
                 val b = ByteArray(65536)
                 while (true) {
@@ -125,6 +154,7 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
             check(File(unpacked, "am/final.mdl").isFile) { "В архиве не найдена русская модель" }
             destination.deleteRecursively()
             check(unpacked.renameTo(destination)) { "Не удалось установить модель" }
+            main.post { if (!closed) callback.status("Русская модель установлена. Запускаю микрофон…") }
         } finally { staging.deleteRecursively(); zip.delete() }
     }
 
