@@ -94,6 +94,17 @@ class MainActivity : Activity() {
             }
         }
 
+        val screenControl = Button(this).apply { text = "Включить управление экраном" }
+        page.addView(screenControl, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
+        screenControl.setOnClickListener {
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                Toast.makeText(this, "Найди JARVIS в списке специальных возможностей и включи его вручную.", Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Не удалось открыть специальные возможности", Toast.LENGTH_LONG).show()
+            }
+        }
+
         page.addView(label("ЛОКАЛЬНАЯ МОДЕЛЬ GGUF", 12f).apply {
             setTextColor(Color.rgb(112, 174, 255))
             setPadding(0, dp(28), 0, dp(8))
