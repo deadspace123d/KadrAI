@@ -68,7 +68,7 @@ class AgentService : Service() {
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") { active = false; running = false; aiRequestGeneration++; handler.removeCallbacks(aiTimeout); activeAiCall?.cancel(); activeAiCall = null; recognizer?.cancel(); handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "STOP") { active = false; running = false; aiRequestGeneration++; handler.removeCallbacks(aiTimeout); activeAiCall?.cancel(); activeAiCall = null; if (listening) recognizer?.cancel(); handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         if (intent?.action == "PRELOAD_MODEL") {
             // A newly selected file replaces the previous engine and conversation.
             localAiEngine?.release()
@@ -309,7 +309,7 @@ class AgentService : Service() {
         handler.removeCallbacks(aiTimeout)
         handler.postDelayed(aiTimeout, 60_000L)
         handler.removeCallbacks(retry)
-        recognizer?.cancel()
+        if (listening) recognizer?.cancel()
         listening = false
         reportVoiceStatus("Нейросеть обрабатывает: $raw")
         engine.generate(prompt, onComplete = { response ->
@@ -364,7 +364,7 @@ class AgentService : Service() {
         handler.removeCallbacks(aiTimeout)
         handler.postDelayed(aiTimeout, 60_000L)
         handler.removeCallbacks(retry)
-        recognizer?.cancel()
+        if (listening) recognizer?.cancel()
         listening = false
         activeAiCall = OnlineAiClient.send(this, onlineConversation, object : OnlineAiClient.Listener {
             override fun onResponse(text: String) {
@@ -467,7 +467,7 @@ class AgentService : Service() {
         val generation = ++speechGeneration
         handler.removeCallbacks(retry)
         waitingForSpeech = true
-        recognizer?.cancel()
+        if (listening) recognizer?.cancel()
         listening = false
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(id: String?) {}
