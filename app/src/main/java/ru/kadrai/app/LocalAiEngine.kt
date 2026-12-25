@@ -88,9 +88,15 @@ class LocalAiEngine(context: Context) {
         try {
             helper.predict(prompt)
         } catch (e: Exception) {
-            completion = null
-            failure = null
-            onError(e.message ?: "Ошибка локальной модели.")
+            val shouldReport = synchronized(this) {
+                if (completion !== onComplete) false
+                else {
+                    completion = null
+                    failure = null
+                    true
+                }
+            }
+            if (shouldReport) onError(e.message ?: "Ошибка локальной модели.")
         }
     }
 
