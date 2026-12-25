@@ -26,6 +26,12 @@ class AgentService : Service() {
     companion object {
         @Volatile var running = false; private set
         @Volatile var modelStatus = "Файл выбран, модель ещё не загружена"
+        @Volatile var voiceStatus = "Микрофон выключен"
+    }
+    private fun reportVoiceStatus(value: String) {
+        if (voiceStatus == value) return
+        voiceStatus = value
+        sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
     }
     private var listening = false
     private fun reportModelStatus(value: String) {
@@ -67,14 +73,14 @@ class AgentService : Service() {
             if (android.os.Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
                 active = false
                 running = false
-                sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
+                reportVoiceStatus("Офлайн-распознавание речи недоступно")
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return
             }
             recognizer = (recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(this)).also { r ->
                 r.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onReadyForSpeech(params: Bundle?) { reportVoiceStatus("Микрофон слушает") }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
@@ -83,16 +89,21 @@ class AgentService : Service() {
                         if (recognizer !== r) return
                         listening = false
                         if (waitingForSpeech || !active) return
-                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_CLIENT) {
-                            android.util.Log.w("JARVIS", "Speech recognition error: $error")
+                        val reason = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Речь не распознана"
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Распознаватель занят"
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Ошибка службы распознавания"
+                            else -> "Ошибка распознавания ($error)"
                         }
+                        reportVoiceStatus(reason)
                         handler.postDelayed(retry, if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 5000 else 3000)
                     }
                     override fun onResults(results: Bundle?) {
                         if (recognizer !== r || !active) return
                         listening = false
                         val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        android.util.Log.d("JARVIS", "Recognized: $phrase")
+                        reportVoiceStatus(if (phrase.isBlank()) "Речь не распознана" else "Распознано: $phrase")
                         val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
                         if (commandMode) {
                             commandMode = false
@@ -130,11 +141,13 @@ class AgentService : Service() {
             }
         } catch (_: SecurityException) {
             listening = false
+            reportVoiceStatus("Нет разрешения на микрофон")
             active = false
             running = false
             stopSelf()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             listening = false
+            reportVoiceStatus("Не удалось запустить распознавание: ${e.message ?: "ошибка"}")
             recognizer?.destroy()
             recognizer = null
             if (active) handler.postDelayed(retry, 1500)
