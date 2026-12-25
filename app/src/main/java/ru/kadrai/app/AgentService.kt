@@ -179,8 +179,8 @@ class AgentService : Service() {
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                     // Keep one recognition session open through ordinary pauses. This avoids
                     // repeatedly opening/closing the microphone and reduces system start beeps.
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500)
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000)
                     .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500)
                     .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 listening = true
