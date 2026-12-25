@@ -173,6 +173,11 @@ class AgentService : Service() {
         reportVoiceStatus("Выполняю: $raw")
         val command = raw.lowercase(Locale.ROOT)
         when {
+            command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
+            command.startsWith("выбери пункт ") || command.startsWith("нажми ") || command.startsWith("открой пункт ") -> {
+                val label = command.replace(Regex("^(выбери пункт|нажми|открой пункт)\\s+"), "")
+                speak(ScreenAgent.instance?.clickLabel(label) ?: "Включи управление экраном в специальных возможностях.")
+            }
             command.matches(Regex("^(джарвис[, ]*)?(отбой|спать|отмена|стоп)[.! ]*$")) -> { commandMode = false; speak("Перехожу в режим ожидания.") }
             command.contains("открой телефонную книгу") || command.contains("открой контакты") -> open(Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI))
             command.contains("открой настройки") -> open(Intent(Settings.ACTION_SETTINGS))
