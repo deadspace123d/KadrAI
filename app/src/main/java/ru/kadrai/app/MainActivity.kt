@@ -102,6 +102,11 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(8))
         }
         page.addView(localModelStatus)
+        voiceStatus = label("Голос: микрофон выключен", 13f).apply {
+            setTextColor(Color.rgb(143, 162, 190))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        page.addView(voiceStatus)
         val chooseModel = Button(this).apply { text = "Выбрать GGUF-модель" }
         page.addView(chooseModel, LinearLayout.LayoutParams(-1, dp(48)))
         chooseModel.setOnClickListener {
