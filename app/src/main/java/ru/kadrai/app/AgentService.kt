@@ -181,6 +181,7 @@ class AgentService : Service() {
         if (raw.isBlank()) return
         val command = raw.lowercase(Locale.ROOT)
         when {
+            command in setOf("что на экране", "прочитай экран", "опиши экран") -> speak(ScreenAgent.instance?.describeScreen() ?: "Включи управление экраном в специальных возможностях.")
             command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
             command.startsWith("выбери пункт ") || command.startsWith("нажми ") || command.startsWith("открой пункт ") -> {
                 val label = command.replace(Regex("^(выбери пункт|нажми|открой пункт)\\s+"), "")
