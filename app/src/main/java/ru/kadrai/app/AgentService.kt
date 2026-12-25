@@ -42,6 +42,12 @@ class AgentService : Service() {
     private val retry = Runnable { listen() }
     private val commandTimeout = Runnable { commandMode = false; getSystemService(NotificationManager::class.java).cancel(2) }
     private var commandMode = false
+    private var speechGeneration = 0
+    private fun enterCommandMode() { commandMode = true }
+    private fun leaveCommandMode() {
+        commandMode = false
+        getSystemService(NotificationManager::class.java).cancel(2)
+    }
     private var waitingForSpeech = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var tts: TextToSpeech? = null
@@ -125,11 +131,12 @@ class AgentService : Service() {
                         } else if (commandMode) {
                             handler.removeCallbacks(commandTimeout)
                             getSystemService(NotificationManager::class.java).cancel(2)
-                            executeCommand(phrase)
+                            executeCommand(phrase.replaceFirst(wake, "").trim(' ', ',', '.', '!', ':'))
                         } else if (wake.containsMatchIn(phrase)) {
+                            enterCommandMode()
                             val command = phrase.substring(wake.find(phrase)?.range?.last?.plus(1) ?: 0).trim(' ', ',', '.', '!', ':')
                             if (command.isNotEmpty()) executeCommand(command) else {
-                                commandMode = true
+                                enterCommandMode()
                                 handler.removeCallbacks(commandTimeout)
                                 // Диалог остаётся активным до команды отбоя.
                                 getSystemService(NotificationManager::class.java).notify(
@@ -171,6 +178,7 @@ class AgentService : Service() {
     }
     private fun executeCommand(raw: String) {
         reportVoiceStatus("Выполняю: $raw")
+        if (raw.isBlank()) return
         val command = raw.lowercase(Locale.ROOT)
         when {
             command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
@@ -178,7 +186,7 @@ class AgentService : Service() {
                 val label = command.replace(Regex("^(выбери пункт|нажми|открой пункт)\\s+"), "")
                 speak(ScreenAgent.instance?.clickLabel(label) ?: "Включи управление экраном в специальных возможностях.")
             }
-            command.matches(Regex("^(джарвис[, ]*)?(отбой|спать|отмена|стоп)[.! ]*$")) -> { commandMode = false; speak("Перехожу в режим ожидания.") }
+            command.matches(Regex("^(джарвис[, ]*)?(отбой|спать|отмена|стоп)[.! ]*$")) -> { leaveCommandMode(); speak("Перехожу в режим ожидания.") }
             command.contains("открой телефонную книгу") || command.contains("открой контакты") -> open(Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI))
             command.contains("открой настройки") -> open(Intent(Settings.ACTION_SETTINGS))
             command.contains("открой wi-fi") || command.contains("открой вайфай") -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
@@ -402,13 +410,14 @@ class AgentService : Service() {
     }
     private fun speak(text: String) {
         reportVoiceStatus("Ответ: $text")
+        val generation = ++speechGeneration
         handler.removeCallbacks(retry)
         waitingForSpeech = true
         recognizer?.cancel()
         listening = false
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { handler.post { if (active) { waitingForSpeech = false; listen() } } }
+            override fun onDone(id: String?) { handler.post { if (active && generation == speechGeneration) { waitingForSpeech = false; listen() } } }
             @Deprecated("Deprecated in Java") override fun onError(id: String?) { onDone(id) }
         })
         if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis") != TextToSpeech.SUCCESS) { waitingForSpeech = false; handler.postDelayed({ listen() }, 500) }
@@ -416,6 +425,7 @@ class AgentService : Service() {
     override fun onDestroy() {
         active = false
         running = false
+        voiceStatus = "Микрофон выключен"
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
         handler.removeCallbacksAndMessages(null)
         activeAiCall?.cancel()
