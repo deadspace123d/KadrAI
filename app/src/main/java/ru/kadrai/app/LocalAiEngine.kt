@@ -64,7 +64,6 @@ class LocalAiEngine(context: Context) {
                     is LlamaHelper.LLMEvent.Error -> {
                         val callback = synchronized(this@LocalAiEngine) {
                             val current = failure
-                            if (current != null) isReady = false
                             failure = null
                             completion = null
                             current
