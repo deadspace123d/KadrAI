@@ -56,9 +56,19 @@ class AgentService : Service() {
     private var localAiEngine: LocalAiEngine? = null
     private var localModelLoadError: String? = null
     private var activeAiCall: Call? = null
+    private var aiRequestGeneration = 0L
+    private val aiTimeout = Runnable {
+        if (active && waitingForSpeech) {
+            aiRequestGeneration++
+            activeAiCall?.cancel()
+            activeAiCall = null
+            waitingForSpeech = false
+            speak("Обработка заняла слишком много времени. Попробуй ещё раз.")
+        }
+    }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") { active = false; running = false; activeAiCall?.cancel(); activeAiCall = null; recognizer?.cancel(); handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "STOP") { active = false; running = false; aiRequestGeneration++; handler.removeCallbacks(aiTimeout); activeAiCall?.cancel(); activeAiCall = null; recognizer?.cancel(); handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         val channel = "jarvis_agent"
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(channel, "JARVIS", NotificationManager.IMPORTANCE_LOW))
@@ -281,19 +291,25 @@ class AgentService : Service() {
             append("Assistant: ")
         }
         waitingForSpeech = true
+        val requestToken = ++aiRequestGeneration
+        handler.removeCallbacks(aiTimeout)
+        handler.postDelayed(aiTimeout, 60_000L)
         handler.removeCallbacks(retry)
         recognizer?.cancel()
         listening = false
         reportVoiceStatus("Нейросеть обрабатывает: $raw")
         engine.generate(prompt, onComplete = { response ->
             handler.post {
-                if (!active) return@post
+                if (!active || requestToken != aiRequestGeneration) return@post
+                handler.removeCallbacks(aiTimeout)
                 reportVoiceStatus("Получен ответ нейросети")
                 localConversation.add("assistant" to response)
                 processAiResponse(response)
             }
         }, onError = { message ->
             handler.post {
+                if (requestToken != aiRequestGeneration) return@post
+                handler.removeCallbacks(aiTimeout)
                 if (active) speak("Ошибка локального ИИ: $message")
             }
         })
@@ -330,6 +346,9 @@ class AgentService : Service() {
         onlineConversation.add(OnlineAiClient.Message("user", raw))
         while (onlineConversation.size > 18) onlineConversation.removeAt(1)
         waitingForSpeech = true
+        val requestToken = ++aiRequestGeneration
+        handler.removeCallbacks(aiTimeout)
+        handler.postDelayed(aiTimeout, 60_000L)
         handler.removeCallbacks(retry)
         recognizer?.cancel()
         listening = false
@@ -337,7 +356,8 @@ class AgentService : Service() {
             override fun onResponse(text: String) {
                 handler.post {
                     activeAiCall = null
-                    if (!active) return@post
+                    if (!active || requestToken != aiRequestGeneration) return@post
+                    handler.removeCallbacks(aiTimeout)
                     onlineConversation.add(OnlineAiClient.Message("assistant", text))
                     processAiResponse(text)
                 }
@@ -345,6 +365,8 @@ class AgentService : Service() {
             override fun onError(message: String) {
                 handler.post {
                     activeAiCall = null
+                    if (requestToken != aiRequestGeneration) return@post
+                    handler.removeCallbacks(aiTimeout)
                     onlineConversation.removeLastOrNull()
                     if (active) speak(message)
                 }
@@ -446,6 +468,7 @@ class AgentService : Service() {
         voiceStatus = "Микрофон выключен"
         sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
         handler.removeCallbacksAndMessages(null)
+        aiRequestGeneration++
         activeAiCall?.cancel()
         activeAiCall = null
         recognizer?.cancel()
