@@ -182,7 +182,7 @@ class AgentService : Service() {
         val command = raw.lowercase(Locale.ROOT)
         when {
             command in setOf("что на экране", "прочитай экран", "опиши экран") -> speak(ScreenAgent.instance?.describeScreen() ?: "Включи управление экраном в специальных возможностях.")
-            command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
+            command in setOf("нажми первый", "выбери первый", "открой первый", "нажми первый пункт", "выбери первый пункт", "открой первый пункт", "нажми второй", "выбери второй", "открой второй", "нажми второй пункт", "выбери второй пункт", "открой второй пункт", "нажми третий", "выбери третий", "открой третий", "нажми третий пункт", "выбери третий пункт", "открой третий пункт") -> {\n                val ordinal = when { command.contains("первый") -> 0; command.contains("второй") -> 1; else -> 2 }\n                speak(ScreenAgent.instance?.clickOrdinal(ordinal) ?: "Включи управление экраном в специальных возможностях.")\n            }\n            command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
             command.startsWith("выбери пункт ") || command.startsWith("нажми ") || command.startsWith("открой пункт ") -> {
                 val label = command.replace(Regex("^(выбери пункт|нажми|открой пункт)\\s+"), "")
                 speak(ScreenAgent.instance?.clickLabel(label) ?: "Включи управление экраном в специальных возможностях.")
