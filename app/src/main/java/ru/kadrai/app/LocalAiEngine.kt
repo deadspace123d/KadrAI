@@ -21,6 +21,7 @@ class LocalAiEngine(context: Context) {
         private set
     @Volatile var isLoading = false
         private set
+    private var generation = 0L
     @Volatile private var completion: ((String) -> Unit)? = null
     @Volatile private var failure: ((String) -> Unit)? = null
 
@@ -54,47 +55,52 @@ class LocalAiEngine(context: Context) {
     }
 
     fun load(uri: String, onReady: () -> Unit, onError: (String) -> Unit) {
-        synchronized(this) {
+        val token = synchronized(this) {
             if (isLoading) return
             isLoading = true
             isReady = false
+            ++generation
+        }
+        fun finish(error: String?) {
+            val accepted = synchronized(this) {
+                if (generation != token || !isLoading) false
+                else {
+                    isLoading = false
+                    isReady = error == null
+                    true
+                }
+            }
+            if (accepted) {
+                if (error == null) onReady() else onError(error)
+            }
         }
         try {
             helper.load(
-            path = uri,
-            contextLength = 2048,
-            loaded = {
-                isLoading = false
-                isReady = true
-                onReady()
-            },
-            failed = { reason ->
-                isLoading = false
-                isReady = false
-                onError(reason)
-            }
+                path = uri,
+                contextLength = 2048,
+                loaded = { finish(null) },
+                failed = { finish(it) }
             )
         } catch (e: Exception) {
-            synchronized(this) {
-                isLoading = false
-                isReady = false
-            }
-            onError(e.message ?: "Не удалось загрузить локальную модель.")
+            finish(e.message ?: "Не удалось загрузить локальную модель.")
         }
     }
 
     fun generate(prompt: String, onComplete: (String) -> Unit, onError: (String) -> Unit) {
-        if (!isReady) {
-            onError("Локальная модель ещё не загружена.")
-            return
-        }
-        synchronized(this) {
-            if (completion != null || failure != null) {
-                onError("Локальная модель уже обрабатывает запрос.")
-                return
+        val error = synchronized(this) {
+            when {
+                !isReady -> "Локальная модель ещё не загружена."
+                completion != null || failure != null -> "Локальная модель уже обрабатывает запрос."
+                else -> {
+                    completion = onComplete
+                    failure = onError
+                    null
+                }
             }
-            completion = onComplete
-            failure = onError
+        }
+        if (error != null) {
+            onError(error)
+            return
         }
         try {
             helper.predict(prompt)
@@ -112,12 +118,18 @@ class LocalAiEngine(context: Context) {
     }
 
     fun release() {
-        helper.abort()
-        helper.release()
-        scope.coroutineContext[ kotlinx.coroutines.Job ]?.cancel()
-        isReady = false
-        isLoading = false
-        completion = null
-        failure = null
+        synchronized(this) {
+            generation++
+            isReady = false
+            isLoading = false
+            completion = null
+            failure = null
+        }
+        try {
+            helper.abort()
+        } finally {
+            helper.release()
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
     }
 }
