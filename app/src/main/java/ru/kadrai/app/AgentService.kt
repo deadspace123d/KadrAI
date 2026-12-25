@@ -69,6 +69,10 @@ class AgentService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") { active = false; running = false; aiRequestGeneration++; handler.removeCallbacks(aiTimeout); activeAiCall?.cancel(); activeAiCall = null; recognizer?.cancel(); handler.removeCallbacksAndMessages(null); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "PRELOAD_MODEL") {
+            prepareLocalModel()
+            return START_NOT_STICKY
+        }
         val channel = "jarvis_agent"
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(channel, "JARVIS", NotificationManager.IMPORTANCE_LOW))
@@ -249,9 +253,9 @@ class AgentService : Service() {
         reportModelStatus("Загрузка модели…")
         val engine = localAiEngine ?: LocalAiEngine(this).also { localAiEngine = it }
         engine.load(uri, onReady = {
-            handler.post { if (active) { localModelLoadError = null; reportModelStatus("Нейросеть загружена и готова") } }
+            handler.post { localModelLoadError = null; reportModelStatus("Нейросеть загружена и готова") }
         }, onError = { reason ->
-            handler.post { if (active) { localModelLoadError = reason; reportModelStatus("Ошибка загрузки: $reason") } }
+            handler.post { localModelLoadError = reason; reportModelStatus("Ошибка загрузки: $reason") }
         })
     }
 
