@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.provider.OpenableColumns
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var modelInput: EditText
     private lateinit var apiKeyInput: EditText
     private lateinit var localModelStatus: TextView
+    private var selectedModelName: String? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) { refresh() }
@@ -108,9 +110,7 @@ class MainActivity : Activity() {
             }
             startActivityForResult(picker, 42)
         }
-        getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_uri", null)?.let {
-            localModelStatus.text = "Локальная GGUF-модель выбрана"
-        }
+        selectedModelName = getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_name", null)
 
         page.addView(label("РЕЖИМ ИНТЕЛЛЕКТА", 12f).apply {
             setTextColor(Color.rgb(112, 174, 255))
@@ -184,7 +184,9 @@ class MainActivity : Activity() {
     private fun refresh() {
         if (!::status.isInitialized) return
         status.text = if (AgentService.running) "● Агент активен и слушает ключевое слово" else "○ Агент выключен"
-        toggle.text = if (AgentService.running) "Выключить агента" else "Включить агента"
+        toggle.text = if (AgentService.running) "Выключить агента" else "Запустить агента"
+        val name = selectedModelName ?: "Модель не выбрана"
+        localModelStatus.text = if (selectedModelName == null) name else "$name\n${AgentService.modelStatus}"
     }
 
     private fun enable() {
@@ -206,8 +208,16 @@ class MainActivity : Activity() {
             data?.data?.let { uri ->
                 try {
                     contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).edit().putString("model_uri", uri.toString()).apply()
-                    localModelStatus.text = "GGUF-модель выбрана. Она загрузится при включении агента."
+                    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: uri.lastPathSegment ?: "GGUF-модель"
+                    selectedModelName = name
+                    getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).edit().putString("model_uri", uri.toString()).putString("model_name", name).apply()
+                    if (AgentService.running) {
+                        startService(Intent(this, AgentService::class.java).setAction("STOP"))
+                        AgentService.modelStatus = "Перезапусти агента для загрузки новой модели"
+                    } else AgentService.modelStatus = "Файл выбран, модель ещё не загружена"
+                    refresh()
                 } catch (_: Exception) {
                     localModelStatus.text = "Не удалось сохранить доступ к файлу модели"
                 }
