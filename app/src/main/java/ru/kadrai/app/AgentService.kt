@@ -38,9 +38,14 @@ class AgentService : Service() {
     private val commandTimeout = Runnable { commandMode = false; getSystemService(NotificationManager::class.java).cancel(2) }
     private var commandMode = false
     private var speechGeneration = 0
-    private fun enterCommandMode() { commandMode = true }
+    private fun enterCommandMode() {
+        commandMode = true
+        handler.removeCallbacks(commandTimeout)
+        handler.postDelayed(commandTimeout, 30_000L)
+    }
     private fun leaveCommandMode() {
         commandMode = false
+        handler.removeCallbacks(commandTimeout)
         getSystemService(NotificationManager::class.java).cancel(2)
     }
     private var waitingForSpeech = false
@@ -126,8 +131,11 @@ class AgentService : Service() {
     }
 
     private fun executeCommand(raw: String) {
+        if (!active || waitingForSpeech) return
         reportVoiceStatus("Выполняю: $raw")
         if (raw.isBlank()) return
+        handler.removeCallbacks(commandTimeout)
+        if (commandMode) handler.postDelayed(commandTimeout, 30_000L)
         val command = raw.lowercase(Locale.ROOT).replace(Regex("^(пожалуйста|можешь|не мог бы ты|давай|будь добр)\\s+"), "")
         when {
             command in setOf("что на экране", "прочитай экран", "опиши экран") -> speak(ScreenAgent.instance?.describeScreen() ?: "Включи управление экраном в специальных возможностях.")
@@ -350,7 +358,7 @@ class AgentService : Service() {
         }
         val result = runCatching { org.json.JSONObject(jsonText) }.getOrNull()
         if (result == null) {
-            speak(raw.trim().ifBlank { "Не удалось получить ответ от модели." })
+            speak("Модель не вернула корректный ответ. Попробуй ещё раз.")
             return
         }
         val say = result.optString("say").ifBlank { "Готово." }
@@ -422,6 +430,13 @@ class AgentService : Service() {
             @Deprecated("Deprecated in Java") override fun onError(id: String?) { onDone(id) }
         })
         if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis") != TextToSpeech.SUCCESS) { waitingForSpeech = false; handler.postDelayed({ listen() }, 500) }
+        handler.postDelayed({
+            if (active && generation == speechGeneration && waitingForSpeech) {
+                tts?.stop()
+                waitingForSpeech = false
+                listen()
+            }
+        }, 12_000L)
     }
     override fun onDestroy() {
         active = false
