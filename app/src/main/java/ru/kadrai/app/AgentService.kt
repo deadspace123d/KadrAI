@@ -23,7 +23,15 @@ import okhttp3.Call
 class AgentService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
-    companion object { @Volatile var running = false; private set }
+    companion object {
+        @Volatile var running = false; private set
+        @Volatile var modelStatus = "Файл выбран, модель ещё не загружена"
+    }
+    private var listening = false
+    private fun reportModelStatus(value: String) {
+        modelStatus = value
+        sendBroadcast(Intent("ru.kadrai.app.AGENT_STOPPED").setPackage(packageName))
+    }
     private var active = false
     private val retry = Runnable { listen() }
     private val commandTimeout = Runnable { commandMode = false; getSystemService(NotificationManager::class.java).cancel(2) }
@@ -50,13 +58,12 @@ class AgentService : Service() {
         return START_NOT_STICKY
     }
     private fun listen() {
-        if (!active || waitingForSpeech) return
+        if (!active || waitingForSpeech || listening) return
         handler.removeCallbacks(retry)
         if (wakeLock?.isHeld == false) {
             try { wakeLock?.acquire() } catch (_: Exception) {}
         }
         try {
-            recognizer?.destroy()
             if (android.os.Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
                 active = false
                 running = false
@@ -65,7 +72,7 @@ class AgentService : Service() {
                 stopSelf()
                 return
             }
-            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { r ->
+            recognizer = (recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(this)).also { r ->
                 r.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}
                     override fun onBeginningOfSpeech() {}
@@ -73,12 +80,19 @@ class AgentService : Service() {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
-                        if (recognizer !== r || waitingForSpeech) return
-                        if (active) handler.postDelayed(retry, 1200)
+                        if (recognizer !== r) return
+                        listening = false
+                        if (waitingForSpeech || !active) return
+                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_CLIENT) {
+                            android.util.Log.w("JARVIS", "Speech recognition error: $error")
+                        }
+                        handler.postDelayed(retry, if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 5000 else 3000)
                     }
                     override fun onResults(results: Bundle?) {
                         if (recognizer !== r || !active) return
+                        listening = false
                         val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        android.util.Log.d("JARVIS", "Recognized: $phrase")
                         val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
                         if (commandMode) {
                             commandMode = false
@@ -101,7 +115,7 @@ class AgentService : Service() {
                                 )
                             }
                         }
-                        if (active && !waitingForSpeech) handler.postDelayed(retry, 500)
+                        if (active && !waitingForSpeech) handler.postDelayed(retry, 1500)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -110,13 +124,17 @@ class AgentService : Service() {
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                listening = true
                 r.startListening(request)
             }
         } catch (_: SecurityException) {
+            listening = false
             active = false
             running = false
             stopSelf()
         } catch (_: Exception) {
+            listening = false
             recognizer?.destroy()
             recognizer = null
             if (active) handler.postDelayed(retry, 1500)
@@ -163,11 +181,12 @@ class AgentService : Service() {
     private fun prepareLocalModel() {
         val uri = getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).getString("model_uri", null) ?: return
         if (localAiEngine?.isReady == true || localAiEngine?.isLoading == true) return
+        reportModelStatus("Загрузка модели…")
         val engine = localAiEngine ?: LocalAiEngine(this).also { localAiEngine = it }
         engine.load(uri, onReady = {
-            handler.post { if (active) localModelLoadError = null }
+            handler.post { if (active) { localModelLoadError = null; reportModelStatus("Нейросеть загружена и готова") } }
         }, onError = { reason ->
-            handler.post { if (active) localModelLoadError = reason }
+            handler.post { if (active) { localModelLoadError = reason; reportModelStatus("Ошибка загрузки: $reason") } }
         })
     }
 
@@ -205,6 +224,7 @@ class AgentService : Service() {
         waitingForSpeech = true
         handler.removeCallbacks(retry)
         recognizer?.cancel()
+        listening = false
         engine.generate(prompt, onComplete = { response ->
             handler.post {
                 if (!active) return@post
@@ -247,6 +267,7 @@ class AgentService : Service() {
         waitingForSpeech = true
         handler.removeCallbacks(retry)
         recognizer?.cancel()
+        listening = false
         activeAiCall = OnlineAiClient.send(this, onlineConversation, object : OnlineAiClient.Listener {
             override fun onResponse(text: String) {
                 handler.post {
@@ -344,6 +365,7 @@ class AgentService : Service() {
         handler.removeCallbacks(retry)
         waitingForSpeech = true
         recognizer?.cancel()
+        listening = false
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(id: String?) {}
             override fun onDone(id: String?) { handler.post { if (active) { waitingForSpeech = false; listen() } } }
@@ -360,6 +382,7 @@ class AgentService : Service() {
         activeAiCall = null
         recognizer?.cancel()
         recognizer?.destroy()
+        listening = false
         tts?.stop()
         tts?.shutdown()
         localAiEngine?.release()
