@@ -213,7 +213,7 @@ class MainActivity : Activity() {
         val name = selectedModelName ?: "Модель не выбрана"
         localModelStatus.text = if (selectedModelName == null) name else "$name\n${AgentService.modelStatus}"
         voiceStatus.text = "Голос: ${AgentService.voiceStatus}"
-        modelProgress.visibility = if (AgentService.running && AgentService.modelStatus.startsWith("Загрузка модели")) View.VISIBLE else View.GONE
+        modelProgress.visibility = if (AgentService.modelStatus.startsWith("Загрузка модели")) View.VISIBLE else View.GONE
     }
 
     private fun enable() {
@@ -240,10 +240,14 @@ class MainActivity : Activity() {
                     } ?: uri.lastPathSegment ?: "GGUF-модель"
                     selectedModelName = name
                     getSharedPreferences("jarvis_local_ai", MODE_PRIVATE).edit().putString("model_uri", uri.toString()).putString("model_name", name).apply()
-                    if (AgentService.running) {
-                        startService(Intent(this, AgentService::class.java).setAction("STOP"))
-                        AgentService.modelStatus = "Перезапусти агента для загрузки новой модели"
-                    } else AgentService.modelStatus = "Файл выбран, модель ещё не загружена"
+                    AgentService.modelStatus = "Загрузка модели…"
+                    try {
+                        // Model loading starts immediately after selection; this does not
+                        // activate the agent or request microphone access.
+                        startService(Intent(this, AgentService::class.java).setAction("PRELOAD_MODEL"))
+                    } catch (_: Exception) {
+                        AgentService.modelStatus = "Не удалось запустить предварительную загрузку"
+                    }
                     refresh()
                 } catch (_: Exception) {
                     localModelStatus.text = "Не удалось сохранить доступ к файлу модели"
