@@ -28,7 +28,7 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
     private var recognizer: Recognizer? = null
     private var service: SpeechService? = null
     private val lifecycleLock = Any()
-    private var desiredPaused = false
+    @Volatile private var desiredPaused = false
 
     fun start() = worker.execute {
         try {
@@ -70,7 +70,7 @@ class VoskVoiceEngine(context: Context, private val callback: Callback) {
     }
 
     private fun deliver(raw: String?) {
-        if (closed || raw.isNullOrBlank()) return
+        if (closed || desiredPaused || raw.isNullOrBlank()) return
         val phrase = runCatching { JSONObject(raw).optString("text").trim() }.getOrNull().orEmpty()
         if (phrase.isNotBlank()) callback.text(phrase)
     }
