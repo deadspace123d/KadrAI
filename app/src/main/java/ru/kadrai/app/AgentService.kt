@@ -116,9 +116,11 @@ class AgentService : Service() {
                     override fun onResults(results: Bundle?) {
                         if (recognizer !== r || !active) return
                         listening = false
-                        val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                        val wake = Regex("(?iu)\\b(джарвис|джарвес|джарвиз|джервис|джервес|джарвису|джарвисом|джар вис|джар вес|жарвис|jarvis)\\b")
+                        val phrase = alternatives.firstOrNull { wake.containsMatchIn(it) } ?: alternatives.firstOrNull().orEmpty()
                         reportVoiceStatus(if (phrase.isBlank()) "Речь не распознана" else "Распознано: $phrase")
-                        val wake = Regex("(?iu)\\b(джарвис|jarvis)\\b")
+                        val wake = Regex("(?iu)\\b(джарвис|джарвес|джарвиз|джервис|джервес|джервис|джарвису|джарвисом|джар вис|джар вес|жарвис|jarvis)\\b")
                         if (commandMode && phrase.isBlank()) {
                             reportVoiceStatus("Команда не распознана, попробуй ещё раз")
                         } else if (commandMode) {
@@ -127,7 +129,7 @@ class AgentService : Service() {
                             getSystemService(NotificationManager::class.java).cancel(2)
                             executeCommand(phrase)
                         } else if (wake.containsMatchIn(phrase)) {
-                            val command = wake.replaceFirst(phrase, "").trim(' ', ',', '.', '!')
+                            val command = phrase.substring(wake.find(phrase)?.range?.last?.plus(1) ?: 0).trim(' ', ',', '.', '!', ':')
                             if (command.isNotEmpty()) executeCommand(command) else {
                                 commandMode = true
                                 handler.removeCallbacks(commandTimeout)
@@ -170,6 +172,7 @@ class AgentService : Service() {
         }
     }
     private fun executeCommand(raw: String) {
+        reportVoiceStatus("Выполняю: $raw")
         val command = raw.lowercase(Locale.ROOT)
         when {
             command.contains("открой настройки") -> open(Intent(Settings.ACTION_SETTINGS))
@@ -254,9 +257,11 @@ class AgentService : Service() {
         handler.removeCallbacks(retry)
         recognizer?.cancel()
         listening = false
+        reportVoiceStatus("Нейросеть обрабатывает: $raw")
         engine.generate(prompt, onComplete = { response ->
             handler.post {
                 if (!active) return@post
+                reportVoiceStatus("Получен ответ нейросети")
                 localConversation.add("assistant" to response)
                 processAiResponse(response)
             }
@@ -391,6 +396,7 @@ class AgentService : Service() {
         catch (_: Exception) { speak("Не удалось открыть"); false }
     }
     private fun speak(text: String) {
+        reportVoiceStatus("Ответ: $text")
         handler.removeCallbacks(retry)
         waitingForSpeech = true
         recognizer?.cancel()
