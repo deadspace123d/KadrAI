@@ -182,15 +182,22 @@ class AgentService : Service() {
         }
     }
 
+    private fun normalizeScrollCommand(command: String): String =
+        command.lowercase(Locale.ROOT)
+            .replace('ё', 'е')
+            .replace(Regex("[^\\\\p{L}\\\\p{N}\\\\s]+"), " ")
+            .replace(Regex("\\\\s+"), " ")
+            .trim()
+
     private fun isScrollDownCommand(command: String): Boolean {
-        val c = command.lowercase(Locale.ROOT).replace('ё', 'е').replace(Regex("[,!.?]+"), " ").replace(Regex("\\s+"), " ").trim()
-        return Regex("^(?:(?:джарвис )?(?:пролистай|прокрути|листани|свайпни|свайп)\\s*(?:экран|страницу|страничку)?\\s*(?:чуть чуть|немного|немножко|слегка)?\\s*(?:вниз|ниже)?|(?:опусти|сдвинь)\\s*(?:экран|страницу)?\\s*(?:вниз|ниже))$").matches(c) &&
-            (c.contains("вниз") || c.contains("ниже") || c.contains("пролистай") || c.contains("прокрути") || c.contains("листани") || c.contains("свайп"))
+        val c = normalizeScrollCommand(command)
+        return Regex("^(?:(?:джарвис )?(?:пролистай|прокрути|листани|свайпни|свайп)\\\\s*(?:экран|страницу|страничку)?\\\\s*(?:чуть чуть|немного|немножко|слегка)?\\\\s*(?:вниз|ниже)?|(?:опусти|сдвинь)\\\\s*(?:экран|страницу)?\\\\s*(?:вниз|ниже)|(?:чуть|немного|еще) ниже)$").matches(c) &&
+            (c.contains("вниз") || c.contains("ниже") || c.contains("пролистай") || c.contains("прокрути") || c.contains("листани") || c.contains("свайп") || c == "чуть ниже" || c == "немного ниже" || c == "еще ниже")
     }
 
     private fun isScrollUpCommand(command: String): Boolean {
-        val c = command.lowercase(Locale.ROOT).replace('ё', 'е').replace(Regex("[,!.?]+"), " ").replace(Regex("\\s+"), " ").trim()
-        return Regex("^(?:(?:джарвис )?(?:пролистай|прокрути|листани|свайпни|свайп)\\s*(?:экран|страницу|страничку)?\\s*(?:чуть чуть|немного|немножко|слегка)?\\s*(?:вверх|выше)|(?:подними|сдвинь)\\s*(?:экран|страницу)?\\s*(?:вверх|выше))$").matches(c)
+        val c = normalizeScrollCommand(command)
+        return Regex("^(?:(?:джарвис )?(?:пролистай|прокрути|листани|свайпни|свайп)\\\\s*(?:экран|страницу|страничку)?\\\\s*(?:чуть чуть|немного|немножко|слегка)?\\\\s*(?:вверх|выше)|(?:подними|сдвинь)\\\\s*(?:экран|страницу)?\\\\s*(?:вверх|выше)|(?:чуть|немного|еще) выше)$").matches(c)
     }
 
     private fun prepareLocalModel() {
