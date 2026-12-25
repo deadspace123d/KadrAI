@@ -165,9 +165,9 @@ class AgentService : Service() {
         if (localAiEngine?.isReady == true || localAiEngine?.isLoading == true) return
         val engine = localAiEngine ?: LocalAiEngine(this).also { localAiEngine = it }
         engine.load(uri, onReady = {
-            localModelLoadError = null
+            handler.post { if (active) localModelLoadError = null }
         }, onError = { reason ->
-            localModelLoadError = reason
+            handler.post { if (active) localModelLoadError = reason }
         })
     }
 
@@ -279,7 +279,7 @@ class AgentService : Service() {
         }
         val result = runCatching { org.json.JSONObject(jsonText) }.getOrNull()
         if (result == null) {
-            speak(raw.trim())
+            speak(raw.trim().ifBlank { "Не удалось получить ответ от модели." })
             return
         }
         val say = result.optString("say").ifBlank { "Готово." }
@@ -292,10 +292,10 @@ class AgentService : Service() {
                 .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
             "volume_up" -> (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
                 .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
-            "open_settings" -> open(Intent(Settings.ACTION_SETTINGS))
-            "open_wifi" -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
-            "open_bluetooth" -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-            "open_camera" -> open(Intent("android.media.action.IMAGE_CAPTURE"))
+            "open_settings" -> { if (!open(Intent(Settings.ACTION_SETTINGS))) return }
+            "open_wifi" -> { if (!open(Intent(Settings.ACTION_WIFI_SETTINGS))) return }
+            "open_bluetooth" -> { if (!open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))) return }
+            "open_camera" -> { if (!open(Intent("android.media.action.IMAGE_CAPTURE"))) return }
             "open_youtube" -> { if (!open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))) return }
             "open_browser" -> { if (!open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))) return }
             "tell_time" -> {
@@ -322,7 +322,7 @@ class AgentService : Service() {
                     speak("Уточни, что именно найти.")
                     return
                 }
-                open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
+                if (!open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))) return
             }
             else -> {
                 speak("Это действие пока недоступно.")
