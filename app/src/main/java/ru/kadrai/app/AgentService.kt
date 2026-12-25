@@ -211,8 +211,13 @@ class AgentService : Service() {
                 speak(ScreenAgent.instance?.clickOrdinal(ordinal) ?: "Включи управление экраном в специальных возможностях.")
             }
             command == "назад" || command == "вернись назад" -> speak(ScreenAgent.instance?.back() ?: "Включи управление экраном в специальных возможностях.")
-            command.startsWith("выбери пункт ") || command.startsWith("нажми ") || command.startsWith("открой пункт ") -> {
-                val label = command.replace(Regex("^(выбери пункт|нажми|открой пункт)\\s+"), "")
+            command.startsWith("выбери пункт ") || command.startsWith("нажми ") ||
+                command.startsWith("открой пункт ") || command.startsWith("открой раздел ") ||
+                command.startsWith("открой ") || command.startsWith("перейди в ") ||
+                command.startsWith("покажи ") || command.startsWith("зайди в ") -> {
+                val label = command.replace(
+                    Regex("^(выбери пункт|нажми|открой пункт|открой раздел|открой|перейди в|покажи|зайди в)\\s+"), ""
+                )
                 speak(ScreenAgent.instance?.clickLabel(label) ?: "Включи управление экраном в специальных возможностях.")
             }
             command.matches(Regex("^(джарвис[, ]*)?(отбой|спать|отмена|стоп)[.! ]*$")) -> { leaveCommandMode(); speak("Перехожу в режим ожидания.") }
