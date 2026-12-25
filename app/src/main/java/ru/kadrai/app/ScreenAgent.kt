@@ -100,5 +100,25 @@ class ScreenAgent : AccessibilityService() {
         return "Этот пункт нельзя нажать."
     }
 
+    fun scroll(down: Boolean): String {
+        val root = rootInActiveWindow
+        if (root != null) {
+            val all = mutableListOf<AccessibilityNodeInfo>()
+            nodes(root, all)
+            val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            val scrollable = all.filter { it.isVisibleToUser && it.isScrollable }
+                .sortedByDescending { node ->
+                    val rect = android.graphics.Rect()
+                    node.getBoundsInScreen(rect)
+                    rect.width() * rect.height()
+                }
+            for (node in scrollable) {
+                if (node.performAction(action)) return "Готово."
+            }
+        }
+        val globalAction = if (down) GLOBAL_ACTION_SCROLL_FORWARD else GLOBAL_ACTION_SCROLL_BACKWARD
+        return if (performGlobalAction(globalAction)) "Готово." else "На этом экране прокрутка недоступна."
+    }
+
     fun back(): String = if (performGlobalAction(GLOBAL_ACTION_BACK)) "Готово." else "Не удалось вернуться назад."
 }
