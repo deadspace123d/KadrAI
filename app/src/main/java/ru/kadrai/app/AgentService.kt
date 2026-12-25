@@ -123,7 +123,6 @@ class AgentService : Service() {
                         if (commandMode && phrase.isBlank()) {
                             reportVoiceStatus("Команда не распознана, попробуй ещё раз")
                         } else if (commandMode) {
-                            commandMode = false
                             handler.removeCallbacks(commandTimeout)
                             getSystemService(NotificationManager::class.java).cancel(2)
                             executeCommand(phrase)
@@ -132,7 +131,7 @@ class AgentService : Service() {
                             if (command.isNotEmpty()) executeCommand(command) else {
                                 commandMode = true
                                 handler.removeCallbacks(commandTimeout)
-                                handler.postDelayed(commandTimeout, 10000)
+                                // Диалог остаётся активным до команды отбоя.
                                 getSystemService(NotificationManager::class.java).notify(
                                     2,
                                     Notification.Builder(this@AgentService, "jarvis_agent")
@@ -143,7 +142,7 @@ class AgentService : Service() {
                                 )
                             }
                         }
-                        if (active && !waitingForSpeech) handler.postDelayed(retry, 1500)
+                        if (active && !waitingForSpeech) handler.postDelayed(retry, 350)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -174,6 +173,8 @@ class AgentService : Service() {
         reportVoiceStatus("Выполняю: $raw")
         val command = raw.lowercase(Locale.ROOT)
         when {
+            command.matches(Regex("^(джарвис[, ]*)?(отбой|спать|отмена|стоп)[.! ]*$")) -> { commandMode = false; speak("Перехожу в режим ожидания.") }
+            command.contains("открой телефонную книгу") || command.contains("открой контакты") -> open(Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI))
             command.contains("открой настройки") -> open(Intent(Settings.ACTION_SETTINGS))
             command.contains("открой wi-fi") || command.contains("открой вайфай") -> open(Intent(Settings.ACTION_WIFI_SETTINGS))
             command.contains("открой bluetooth") || command.contains("открой блютуз") -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
@@ -192,7 +193,7 @@ class AgentService : Service() {
                 (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
             }
-            command.contains("тише") || command.contains("приглуши звук") || command.contains("убавь звук") || command.contains("убери громкость") || command.contains("уменьши звук") || command.contains("уменьши громкость") || command.contains("снизь громкость") -> {
+            command.contains("тише") || command.contains("приглуши звук") || command.contains("убавь громкость") || command.contains("убавь звук") || command.contains("убери громкость") || command.contains("уменьши звук") || command.contains("уменьши громкость") || command.contains("снизь громкость") -> {
                 (getSystemService(AUDIO_SERVICE) as android.media.AudioManager)
                     .adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
             }
