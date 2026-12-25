@@ -1,6 +1,8 @@
 package ru.kadrai.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Locale
@@ -116,8 +118,15 @@ class ScreenAgent : AccessibilityService() {
                 if (node.performAction(action)) return "Готово."
             }
         }
-        val globalAction = if (down) GLOBAL_ACTION_SCROLL_FORWARD else GLOBAL_ACTION_SCROLL_BACKWARD
-        return if (performGlobalAction(globalAction)) "Готово." else "На этом экране прокрутка недоступна."
+        val metrics = resources.displayMetrics
+        val x = metrics.widthPixels * 0.5f
+        val startY = if (down) metrics.heightPixels * 0.78f else metrics.heightPixels * 0.28f
+        val endY = if (down) metrics.heightPixels * 0.28f else metrics.heightPixels * 0.78f
+        val path = Path().apply { moveTo(x, startY); lineTo(x, endY) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 350))
+            .build()
+        return if (dispatchGesture(gesture, null, null)) "Готово." else "Не удалось прокрутить этот экран."
     }
 
     fun back(): String = if (performGlobalAction(GLOBAL_ACTION_BACK)) "Готово." else "Не удалось вернуться назад."
