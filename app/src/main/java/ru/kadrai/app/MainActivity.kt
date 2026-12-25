@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var localModelStatus: TextView
     private lateinit var modelProgress: android.widget.ProgressBar
     private lateinit var voiceStatus: TextView
+    private lateinit var voiceProgress: android.widget.ProgressBar
     private var selectedModelName: String? = null
 
     private val receiver = object : BroadcastReceiver() {
@@ -124,6 +125,12 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(8))
         }
         page.addView(voiceStatus)
+        voiceProgress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+        }
+        page.addView(voiceProgress, LinearLayout.LayoutParams(-1, dp(8)).apply { bottomMargin = dp(8) })
         val chooseModel = Button(this).apply { text = "Выбрать GGUF-модель" }
         page.addView(chooseModel, LinearLayout.LayoutParams(-1, dp(48)))
         chooseModel.setOnClickListener {
@@ -212,6 +219,13 @@ class MainActivity : Activity() {
         val name = selectedModelName ?: "Модель не выбрана"
         localModelStatus.text = if (selectedModelName == null) name else "$name\n${AgentService.modelStatus}"
         voiceStatus.text = "Голос: ${AgentService.voiceStatus}"
+        val voiceLoading = AgentService.voiceStatus.startsWith("Загрузка распознавателя") ||
+            AgentService.voiceStatus.startsWith("Распаковка русского распознавателя") ||
+            AgentService.voiceStatus.startsWith("Архив скачан")
+        voiceProgress.visibility = if (voiceLoading) View.VISIBLE else View.GONE
+        val percent = Regex("\\((\\d{1,3})%\\)").find(AgentService.voiceStatus)?.groupValues?.get(1)?.toIntOrNull()
+        voiceProgress.isIndeterminate = percent == null
+        if (percent != null) voiceProgress.progress = percent.coerceIn(0, 100)
         modelProgress.visibility = if (AgentService.modelStatus.startsWith("Загрузка модели")) View.VISIBLE else View.GONE
     }
 
