@@ -63,6 +63,8 @@ fun JarvisScreen() {
     var mode by remember { mutableStateOf(EngineMode.LOCAL) }
     var dark by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
+    val messages = remember { mutableStateListOf<Pair<String, String>>() }
+    var ready by remember { mutableStateOf(false) }
     var path by remember { mutableStateOf(context.getSharedPreferences("model", 0).getString("path", null)) }
     var status by remember { mutableStateOf("Модель не выбрана") }
     val engine = remember { LlmEngine() }
@@ -125,6 +127,7 @@ fun JarvisScreen() {
                     testing = true
                     scope.launch {
                         try {
+                            ready = false
                             withContext(Dispatchers.IO) {
                                 engine.close()
                                 engine.load(path!!)
@@ -132,6 +135,7 @@ fun JarvisScreen() {
                                 Log.d("JARVIS", status)
                                 engine.loadContext(2048, 4)
                             }
+                            ready = true
                             status = "Модель загружена. Контекст создан"
                             Log.d("JARVIS", status)
                         } catch (e: Exception) { engine.close(); status = "Ошибка: " + e.message; Log.e("JARVIS", status, e) }
@@ -155,8 +159,38 @@ fun JarvisScreen() {
                     }
                 ) { Text(if (testing) "Проверка..." else "Проверить JNI") }
                 testResult?.let { Text(it) }
-                LazyColumn(Modifier.weight(1f)) { }
-                OutlinedTextField(message, { message = it }, Modifier.fillMaxWidth(), placeholder = { Text("Сообщение JARVIS") }, enabled = false)
+                LazyColumn(Modifier.weight(1f)) {
+                    items(messages.size) { i ->
+                        val (role, text) = messages[i]
+                        Text(if (role == "user") "Вы: $text" else "JARVIS: $text")
+                    }
+                }
+                OutlinedTextField(message, { message = it }, Modifier.fillMaxWidth(), placeholder = { Text("Сообщение JARVIS") }, enabled = ready && !testing && mode == EngineMode.LOCAL)
+                Button(enabled = ready && !testing && message.isNotBlank() && mode == EngineMode.LOCAL, onClick = {
+                    val user = message
+                    message = ""
+                    messages.add("user" to user)
+                    val history = messages.toList()
+                    testing = true
+                    scope.launch {
+                        try {
+                            val prompt = buildString {
+                                append("<|im_start|>system\nТы JARVIS, полезный ИИ-ассистент. Отвечай на русском языке.\n<|im_end|>\n")
+                                history.forEach { (role, text) ->
+                                    val safe = text.replace("<|im_start|>", "").replace("<|im_end|>", "")
+                                    append("<|im_start|>").append(role).append('\n').append(safe).append("\n<|im_end|>\n")
+                                }
+                                append("<|im_start|>assistant\n")
+                            }
+                            val answer = withContext(Dispatchers.IO) { engine.generate(prompt, 512) }
+                            messages.add("assistant" to answer)
+                        } catch (e: Exception) {
+                            messages.add("assistant" to ("Ошибка: " + e.message))
+                        } catch (e: LinkageError) {
+                            messages.add("assistant" to ("Ошибка JNI: " + e.message))
+                        } finally { testing = false }
+                    }
+                }) { Text("Отправить") }
             }
         }
     }
