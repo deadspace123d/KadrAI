@@ -1,6 +1,11 @@
 package ru.jarvis.app
 
 import android.os.Bundle
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -54,12 +59,56 @@ private fun checkJni(): String {
 
 @Composable
 fun JarvisScreen() {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var mode by remember { mutableStateOf(EngineMode.LOCAL) }
     var dark by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
-    var testing by remember { mutableStateOf(false) }
-    var testResult by remember { mutableStateOf<String?>(null) }
+    var path by remember { mutableStateOf(context.getSharedPreferences("model", 0).getString("path", null)) }
+    var status by remember { mutableStateOf("Модель не выбрана") }
+    val engine = remember { LlmEngine() }
     val scope = rememberCoroutineScope()
+    var testing by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            testing = true
+            scope.launch {
+                try {
+                    val saved = withContext(Dispatchers.IO) {
+                        val resolver = context.contentResolver
+                        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: throw IOException("Нет имени файла")
+                        require(name.endsWith(".gguf", true))
+                        val dir = File(context.filesDir, "models").apply { mkdirs() }
+                        val target = File(dir, name.substringAfterLast('/').substringAfterLast('\\'))
+                        val temp = File.createTempFile("model", ".tmp", dir)
+                        try {
+                            val size = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+                            resolver.openInputStream(uri)!!.use { input ->
+                                temp.outputStream().use { out ->
+                                    val buf = ByteArray(1048576)
+                                    var copied = 0L
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n < 0) break
+                                        out.write(buf, 0, n)
+                                        copied += n
+                                        status = if (size > 0) "Копирование: " + copied * 100 / size + "%" else "Копирование: " + copied / 1048576 + " МБ"
+                                    }
+                                    out.fd.sync()
+                                }
+                            }
+                            check(temp.renameTo(target))
+                            target.absolutePath
+                        } finally { temp.delete() }
+                    }
+                    withContext(Dispatchers.IO) { check(context.getSharedPreferences("model", 0).edit().putString("path", saved).commit()) }
+                    path = saved
+                    status = "Модель скопирована"
+                } catch (e: Exception) { status = "Ошибка: " + e.message; Log.e("JARVIS", status, e) }
+                finally { testing = false }
+            }
+        }
+    }
+    var testResult by remember { mutableStateOf<String?>(null) }
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(16.dp)) {
@@ -71,6 +120,26 @@ fun JarvisScreen() {
                     TextButton(onClick = { dark = !dark }) { Text("Тема") }
                 }
                 Text(if (mode == EngineMode.LOCAL) "Локальная модель не подключена" else "Онлайн API не настроен")
+                Button(enabled = !testing, onClick = { picker.launch(arrayOf("*/*")) }) { Text("Выбрать модель") }
+                Button(enabled = !testing && path != null, onClick = {
+                    testing = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                engine.close()
+                                engine.load(path!!)
+                                status = "Модель загружена. Создание контекста..."
+                                Log.d("JARVIS", status)
+                                engine.loadContext(2048, 4)
+                            }
+                            status = "Модель загружена. Контекст создан"
+                            Log.d("JARVIS", status)
+                        } catch (e: Exception) { engine.close(); status = "Ошибка: " + e.message; Log.e("JARVIS", status, e) }
+                        catch (e: LinkageError) { status = "Ошибка JNI: " + e.message; Log.e("JARVIS", status, e) }
+                        finally { testing = false }
+                    }
+                }) { Text("Загрузить модель") }
+                Text(status)
                 Button(
                     enabled = !testing,
                     onClick = {
