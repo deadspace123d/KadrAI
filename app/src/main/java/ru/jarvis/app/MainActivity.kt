@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
     var message by remember { mutableStateOf("") }
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
         Surface(modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(16.dp)) {
                 Row {
                     FilterChip(mode == EngineMode.LOCAL, { mode = EngineMode.LOCAL }, { Text("Локальный") })
                     Spacer(Modifier.width(8.dp))
