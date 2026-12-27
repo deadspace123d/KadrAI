@@ -83,3 +83,97 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeFreeContext(
     auto* ctx = reinterpret_cast<llama_context*>(static_cast<intptr_t>(contextHandle));
     llama_free(ctx);
 }
+
+#include <algorithm>
+#include <climits>
+#include <memory>
+#include <vector>
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh, jlong ch, jbyteArray bytes, jint maxTokens) {
+    std::lock_guard<std::mutex> lock(model_mutex);
+    auto fail = [&](const char* msg) -> jbyteArray { throwJava(env, "java/lang/IllegalStateException", msg); return nullptr; };
+    if (!mh || !ch || !bytes || maxTokens <= 0) return fail("Invalid generation parameters");
+    auto* model = reinterpret_cast<llama_model*>(static_cast<intptr_t>(mh));
+    auto* ctx = reinterpret_cast<llama_context*>(static_cast<intptr_t>(ch));
+    if (llama_get_model(ctx) != model) return fail("Context belongs to another model");
+    const auto* vocab = llama_model_get_vocab(model);
+    int32_t size = env->GetArrayLength(bytes);
+    if (size <= 0) return fail("Empty prompt");
+    std::string prompt(static_cast<size_t>(size), '\0');
+    env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(prompt.data()));
+    if (env->ExceptionCheck()) return nullptr;
+    int32_t n = llama_tokenize(vocab, prompt.data(), size, nullptr, 0, true, true);
+    if (n >= 0 || n == INT32_MIN) return fail("Token count failed");
+    std::vector<llama_token> tokens(static_cast<size_t>(-n));
+    n = llama_tokenize(vocab, prompt.data(), size, tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
+    if (n <= 0) return fail("Tokenization failed");
+    uint32_t nc = llama_n_ctx(ctx), nb = llama_n_batch(ctx);
+    if (static_cast<uint32_t>(n) >= nc || !nb) return fail("Prompt exceeds context size");
+    int32_t limit = static_cast<int32_t>(std::min<uint32_t>(static_cast<uint32_t>(maxTokens), nc-static_cast<uint32_t>(n)));
+    int32_t bs = static_cast<int32_t>(std::min<uint32_t>(nb, static_cast<uint32_t>(n)));
+    llama_memory_clear(llama_get_memory(ctx), true);
+    struct Guard {
+        llama_batch b;
+        explicit Guard(int32_t n) : b(llama_batch_init(n,0,1)) {}
+        ~Guard() { llama_batch_free(b); }
+    } batch(bs);
+    if (!batch.b.token || !batch.b.pos || !batch.b.n_seq_id || !batch.b.seq_id || !batch.b.logits) return fail("Batch allocation failed");
+    std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
+    if (!sampler) return fail("Sampler allocation failed");
+    auto* penalties=llama_sampler_init_penalties(llama_vocab_n_tokens(vocab),64,1.1f,0.0f,0.0f);
+    auto* topP=llama_sampler_init_top_p(0.9f,1);
+    auto* temp=llama_sampler_init_temp(0.7f);
+    auto* dist=llama_sampler_init_dist(LLAMA_DEFAULT_SEED);
+    if (!penalties || !topP || !temp || !dist) {
+        if(penalties) llama_sampler_free(penalties);
+        if(topP) llama_sampler_free(topP);
+        if(temp) llama_sampler_free(temp);
+        if(dist) llama_sampler_free(dist);
+        return fail("Sampler allocation failed");
+    }
+    llama_sampler_chain_add(sampler.get(),penalties);
+    llama_sampler_chain_add(sampler.get(),topP);
+    llama_sampler_chain_add(sampler.get(),temp);
+    llama_sampler_chain_add(sampler.get(),dist);
+    for(int32_t off=0;off<n;) {
+        int32_t count=std::min(bs,n-off);
+        batch.b.n_tokens=count;
+        for(int32_t i=0;i<count;++i) {
+            batch.b.token[i]=tokens[off+i];
+            batch.b.pos[i]=off+i;
+            batch.b.n_seq_id[i]=1;
+            batch.b.seq_id[i][0]=0;
+            batch.b.logits[i]=(off+i==n-1)?1:0;
+        }
+        if(llama_decode(ctx,batch.b)!=0) return fail("Prompt decode failed");
+        off+=count;
+    }
+    for(auto token:tokens) llama_sampler_accept(sampler.get(),token);
+    std::string out;
+    for(int32_t i=0;i<limit;++i) {
+        llama_token token=llama_sampler_sample(sampler.get(),ctx,-1);
+        if(token==LLAMA_TOKEN_NULL) return fail("Sampling failed");
+        if(llama_vocab_is_eog(vocab,token)) break;
+        char buf[256];
+        int32_t len=llama_token_to_piece(vocab,token,buf,sizeof(buf),0,false);
+        if(len==INT32_MIN) return fail("Token conversion overflow");
+        if(len<0) {
+            std::vector<char> large(static_cast<size_t>(-len));
+            len=llama_token_to_piece(vocab,token,large.data(),static_cast<int32_t>(large.size()),0,false);
+            if(len<0) return fail("Token conversion failed");
+            out.append(large.data(),static_cast<size_t>(len));
+        } else out.append(buf,static_cast<size_t>(len));
+        if(i+1==limit) break;
+        batch.b.n_tokens=1;
+        batch.b.token[0]=token;
+        batch.b.pos[0]=n+i;
+        batch.b.n_seq_id[0]=1;
+        batch.b.seq_id[0][0]=0;
+        batch.b.logits[0]=1;
+        if(llama_decode(ctx,batch.b)!=0) return fail("Generation decode failed");
+    }
+    auto result=env->NewByteArray(static_cast<jsize>(out.size()));
+    if(result && !out.empty()) env->SetByteArrayRegion(result,0,static_cast<jsize>(out.size()),reinterpret_cast<const jbyte*>(out.data()));
+    return result;
+}
