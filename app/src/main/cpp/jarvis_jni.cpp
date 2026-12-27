@@ -28,6 +28,10 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeLoad(
     if (raw == nullptr) return 0;
     std::string file(raw);
     env->ReleaseStringUTFChars(path, raw);
+    if (file.empty()) {
+        throwJava(env, "java/lang/IllegalArgumentException", "Model path is empty");
+        return 0;
+    }
 
     std::lock_guard<std::mutex> lock(model_mutex);
     std::call_once(backend_once, [] { llama_backend_init(); });
