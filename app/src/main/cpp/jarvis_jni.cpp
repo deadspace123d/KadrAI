@@ -53,3 +53,33 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeFree(
     auto* model = reinterpret_cast<llama_model*>(static_cast<intptr_t>(handle));
     llama_model_free(model);
 }
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_ru_jarvis_app_llm_NativeLlama_nativeCreateContext(
+    JNIEnv* env, jobject, jlong modelHandle, jint nCtx, jint nThreads) {
+    if (modelHandle == 0 || nCtx <= 0 || nThreads <= 0) {
+        throwJava(env, "java/lang/IllegalArgumentException", "Invalid model or context parameters");
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(model_mutex);
+    auto* model = reinterpret_cast<llama_model*>(static_cast<intptr_t>(modelHandle));
+    auto params = llama_context_default_params();
+    params.n_ctx = static_cast<uint32_t>(nCtx);
+    params.n_threads = nThreads;
+    params.n_threads_batch = nThreads;
+    auto* ctx = llama_init_from_model(model, params);
+    if (ctx == nullptr) {
+        throwJava(env, "java/lang/IllegalStateException", "Unable to create llama context");
+        return 0;
+    }
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(ctx));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_ru_jarvis_app_llm_NativeLlama_nativeFreeContext(
+    JNIEnv*, jobject, jlong contextHandle) {
+    if (contextHandle == 0) return;
+    std::lock_guard<std::mutex> lock(model_mutex);
+    auto* ctx = reinterpret_cast<llama_context*>(static_cast<intptr_t>(contextHandle));
+    llama_free(ctx);
+}
