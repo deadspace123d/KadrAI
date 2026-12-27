@@ -26,6 +26,16 @@ class LlmEngine : AutoCloseable {
         contextHandle = ctx
     }
 
+    @get:Synchronized
+    val isReady: Boolean get() = handle != 0L && contextHandle != 0L
+
+    @Synchronized
+    fun generate(prompt: String, maxTokens: Int = 512): String {
+        check(handle != 0L && contextHandle != 0L) { "Модель или контекст не загружены" }
+        require(maxTokens > 0)
+        return native.nativeGenerate(handle, contextHandle, prompt.toByteArray(Charsets.UTF_8), maxTokens).toString(Charsets.UTF_8)
+    }
+
     @Synchronized
     fun closeContext() {
         val old = contextHandle
