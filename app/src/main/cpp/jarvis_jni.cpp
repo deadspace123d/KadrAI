@@ -1,4 +1,7 @@
 #include <jni.h>
+#include <android/log.h>
+#define LOG_TAG "JARVIS_NATIVE"
+#define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
 #include <llama.h>
 #include <cstdint>
 #include <mutex>
@@ -91,8 +94,10 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeFreeContext(
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh, jlong ch, jbyteArray bytes, jint maxTokens) {
+    LOGD("generate entry model=%lld ctx=%lld maxTokens=%d promptSize=%d", (long long)mh, (long long)ch, maxTokens, bytes ? env->GetArrayLength(bytes) : -1);
     std::lock_guard<std::mutex> lock(model_mutex);
-    auto fail = [&](const char* msg) -> jbyteArray { throwJava(env, "java/lang/IllegalStateException", msg); return nullptr; };
+    LOGD("generate mutex acquired");
+    auto fail = [&](const char* msg) -> jbyteArray { LOGD("generate error: %s", msg); throwJava(env, "java/lang/IllegalStateException", msg); return nullptr; };
     if (!mh || !ch || !bytes || maxTokens <= 0) return fail("Invalid generation parameters");
     auto* model = reinterpret_cast<llama_model*>(static_cast<intptr_t>(mh));
     auto* ctx = reinterpret_cast<llama_context*>(static_cast<intptr_t>(ch));
@@ -108,7 +113,9 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
     std::vector<llama_token> tokens(static_cast<size_t>(-n));
     n = llama_tokenize(vocab, prompt.data(), size, tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
     if (n <= 0) return fail("Tokenization failed");
+    LOGD("tokenized nTokens=%d", n);
     uint32_t nc = llama_n_ctx(ctx), nb = llama_n_batch(ctx);
+    LOGD("nCtx=%u nBatch=%u", nc, nb);
     if (static_cast<uint32_t>(n) >= nc || !nb) return fail("Prompt exceeds context size");
     int32_t limit = static_cast<int32_t>(std::min<uint32_t>(static_cast<uint32_t>(maxTokens), nc-static_cast<uint32_t>(n)));
     int32_t bs = static_cast<int32_t>(std::min<uint32_t>(nb, static_cast<uint32_t>(n)));
@@ -146,17 +153,22 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
             batch.b.seq_id[i][0]=0;
             batch.b.logits[i]=(off+i==n-1)?1:0;
         }
-        if(llama_decode(ctx,batch.b)!=0) return fail("Prompt decode failed");
+        LOGD("prompt decode before offset=%d count=%d n_tokens=%d",off,count,batch.b.n_tokens);
+        int rc=llama_decode(ctx,batch.b); LOGD("prompt decode after rc=%d",rc);
+        if(rc!=0) return fail("Prompt decode failed");
         off+=count;
     }
     for(auto token:tokens) llama_sampler_accept(sampler.get(),token);
     std::string out;
     for(int32_t i=0;i<limit;++i) {
+        if(i<30) LOGD("sample before i=%d",i);
         llama_token token=llama_sampler_sample(sampler.get(),ctx,-1);
+        if(i<30) LOGD("sample after i=%d token=%d",i,token);
         if(token==LLAMA_TOKEN_NULL) return fail("Sampling failed");
         if(llama_vocab_is_eog(vocab,token)) break;
         char buf[256];
         int32_t len=llama_token_to_piece(vocab,token,buf,sizeof(buf),0,false);
+        if(i<30) LOGD("piece i=%d token=%d n=%d",i,token,len);
         if(len==INT32_MIN) return fail("Token conversion overflow");
         if(len<0) {
             std::vector<char> large(static_cast<size_t>(-len));
@@ -171,8 +183,12 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
         batch.b.n_seq_id[0]=1;
         batch.b.seq_id[0][0]=0;
         batch.b.logits[0]=1;
-        if(llama_decode(ctx,batch.b)!=0) return fail("Generation decode failed");
+        if(i<30) LOGD("generation decode before i=%d n_tokens=%d pos=%d",i,batch.b.n_tokens,batch.b.pos[0]);
+        int rc=llama_decode(ctx,batch.b);
+        if(i<30) LOGD("generation decode after i=%d rc=%d",i,rc);
+        if(rc!=0) return fail("Generation decode failed");
     }
+    LOGD("generate end output.size=%zu",out.size());
     auto result=env->NewByteArray(static_cast<jsize>(out.size()));
     if(result && !out.empty()) env->SetByteArrayRegion(result,0,static_cast<jsize>(out.size()),reinterpret_cast<const jbyte*>(out.data()));
     return result;
