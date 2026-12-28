@@ -110,7 +110,7 @@ fun JarvisScreen() {
                                 engine.load(path!!)
                                 status = "Модель загружена. Создание контекста..."
                                 Log.d("JARVIS", status)
-                                engine.loadContext(2048, 4)
+                                engine.loadContext(2048, 6)
                             }
                             ready = true
                             status = "Модель загружена. Контекст создан"
