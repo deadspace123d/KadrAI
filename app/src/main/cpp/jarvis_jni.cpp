@@ -106,7 +106,7 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeCreateContext(
     params.n_ctx = static_cast<uint32_t>(nCtx);
     params.n_threads = nThreads;
     params.n_threads_batch = nThreads;
-    params.no_perf = false;
+    params.no_perf = true; // b13727 disables timing when true; enable timings for diagnostics
     LOGD("ctx params: n_ctx=%u n_batch=%u n_ubatch=%u n_threads=%d n_threads_batch=%d flash_attn=%d type_k=%d type_v=%d offload_kqv=%d no_perf=%d",params.n_ctx,params.n_batch,params.n_ubatch,params.n_threads,params.n_threads_batch,(int)params.flash_attn_type,(int)params.type_k,(int)params.type_v,(int)params.offload_kqv,(int)params.no_perf);
     auto* ctx = llama_init_from_model(model, params);
     LOGD("context created=%d",ctx != nullptr);
