@@ -3,7 +3,7 @@
 #define LOG_TAG "JARVIS_NATIVE"
 #include <cstdarg>
 #include <cstdio>
-void appendLog(const char* fmt, ...);
+namespace { void appendLog(const char* fmt, ...); }
 #define LOGD(...) appendLog(__VA_ARGS__)
 #include <llama.h>
 #include <cstdint>
