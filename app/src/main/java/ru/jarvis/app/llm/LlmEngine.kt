@@ -36,6 +36,8 @@ class LlmEngine : AutoCloseable {
         return native.nativeGenerate(handle, contextHandle, prompt.toByteArray(Charsets.UTF_8), maxTokens).toString(Charsets.UTF_8)
     }
 
+    fun getLastLog(): String = native.nativeGetLastLog().toString(Charsets.UTF_8)
+
     @Synchronized
     fun closeContext() {
         val old = contextHandle
