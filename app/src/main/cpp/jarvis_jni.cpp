@@ -156,13 +156,16 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
     if (static_cast<uint32_t>(n) >= nc || !nb) return fail("Prompt exceeds context size");
     int32_t limit = static_cast<int32_t>(std::min<uint32_t>(static_cast<uint32_t>(maxTokens), nc-static_cast<uint32_t>(n)));
     int32_t bs = static_cast<int32_t>(std::min<uint32_t>(nb, static_cast<uint32_t>(n)));
-    LOGD("memory clear skipped for diagnostic");
+    const bool hasEncoder = llama_model_has_encoder(model);
+    LOGD("model has encoder=%d", hasEncoder ? 1 : 0);
+    if (hasEncoder) return fail("Encoder models are not supported");
+    LOGD("memory clear skipped; context reused without reset");
     struct Guard {
-        llama_batch b;
-        explicit Guard(int32_t n) : b(llama_batch_init(n,0,1)) {}
-        ~Guard() { llama_batch_free(b); }
-    } batch(bs);
-    if (!batch.b.token || !batch.b.pos || !batch.b.n_seq_id || !batch.b.seq_id || !batch.b.logits) return fail("Batch allocation failed");
+        llama_batch_ext* b;
+        explicit Guard(llama_context* ctx) : b(llama_batch_ext_init(ctx)) {}
+        ~Guard() { if (b) llama_batch_ext_free(b); }
+    } batch(ctx);
+    if (!batch.b) return fail("Batch allocation failed");
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
     if (!sampler) return fail("Sampler allocation failed");
     auto* penalties=llama_sampler_init_penalties(llama_vocab_n_tokens(vocab),64,1.1f,0.0f,0.0f);
@@ -182,16 +185,16 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
     llama_sampler_chain_add(sampler.get(),dist);
     for(int32_t off=0;off<n;) {
         int32_t count=std::min(bs,n-off);
-        batch.b.n_tokens=count;
+        llama_batch_ext_clear(batch.b);
         for(int32_t i=0;i<count;++i) {
-            batch.b.token[i]=tokens[off+i];
-            batch.b.pos[i]=off+i;
-            batch.b.n_seq_id[i]=1;
-            batch.b.seq_id[i][0]=0;
-            batch.b.logits[i]=(off+i==n-1)?1:0;
+            const int32_t idx=llama_batch_ext_add_token(batch.b,0,tokens[off+i]);
+            llama_pos pos=off+i;
+            if(idx<0 || !llama_batch_ext_set_pos(batch.b,idx,&pos)) return fail("Prompt batch setup failed");
+            if(off+i==n-1 && !llama_batch_ext_set_output_logits(batch.b,idx,true)) return fail("Prompt logits setup failed");
         }
-        LOGD("prompt decode before offset=%d count=%d n_tokens=%d",off,count,batch.b.n_tokens);
-        int rc=llama_decode(ctx,batch.b); LOGD("prompt decode after rc=%d",rc);
+        LOGD("prompt process before offset=%d count=%d n_tokens=%d",off,count,count);
+        int32_t rc=llama_process(ctx,LLAMA_PROCESS_TYPE_DECODE,batch.b);
+        LOGD("prompt process after rc=%d",rc);
         if(rc!=0) return fail("Prompt decode failed");
         off+=count;
     }
@@ -214,15 +217,13 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
             out.append(large.data(),static_cast<size_t>(len));
         } else out.append(buf,static_cast<size_t>(len));
         if(i+1==limit) break;
-        batch.b.n_tokens=1;
-        batch.b.token[0]=token;
-        batch.b.pos[0]=n+i;
-        batch.b.n_seq_id[0]=1;
-        batch.b.seq_id[0][0]=0;
-        batch.b.logits[0]=1;
-        if(i<30) LOGD("generation decode before i=%d n_tokens=%d pos=%d",i,batch.b.n_tokens,batch.b.pos[0]);
-        int rc=llama_decode(ctx,batch.b);
-        if(i<30) LOGD("generation decode after i=%d rc=%d",i,rc);
+        llama_batch_ext_clear(batch.b);
+        const int32_t idx=llama_batch_ext_add_token(batch.b,0,token);
+        llama_pos pos=n+i;
+        if(idx<0 || !llama_batch_ext_set_pos(batch.b,idx,&pos) || !llama_batch_ext_set_output_logits(batch.b,idx,true)) return fail("Generation batch setup failed");
+        LOGD("generation process before i=%d n_tokens=1 pos=%d",i,pos);
+        int32_t rc=llama_process(ctx,LLAMA_PROCESS_TYPE_DECODE,batch.b);
+        LOGD("generation process after i=%d rc=%d",i,rc);
         if(rc!=0) return fail("Generation decode failed");
     }
     LOGD("generate end output.size=%zu",out.size());
