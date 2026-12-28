@@ -163,7 +163,10 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
     const bool hasEncoder = llama_model_has_encoder(model);
     LOGD("model has encoder=%d", hasEncoder ? 1 : 0);
     if (hasEncoder) return fail("Encoder models are not supported");
-    LOGD("memory clear skipped; context reused without reset");
+    auto memory = llama_get_memory(ctx);
+    if (!memory) return fail("Context memory is null");
+    llama_memory_clear(memory, true);
+    LOGD("memory clear: done");
     struct Guard {
         llama_batch_ext* b;
         explicit Guard(llama_context* ctx) : b(llama_batch_ext_init(ctx)) {}
