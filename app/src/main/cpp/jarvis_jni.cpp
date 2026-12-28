@@ -1,7 +1,10 @@
 #include <jni.h>
 #include <android/log.h>
 #define LOG_TAG "JARVIS_NATIVE"
-#define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
+#include <cstdarg>
+#include <cstdio>
+void appendLog(const char* fmt, ...);
+#define LOGD(...) appendLog(__VA_ARGS__)
 #include <llama.h>
 #include <cstdint>
 #include <mutex>
@@ -10,6 +13,39 @@
 namespace {
 std::once_flag backend_once;
 std::mutex model_mutex;
+std::mutex log_mutex;
+std::string g_last_log;
+constexpr size_t LOG_CAP = 8192;
+
+void appendLog(const char* fmt, ...) {
+    char line[1024];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, "%s", line);
+    std::lock_guard<std::mutex> guard(log_mutex);
+    g_last_log.append(line).push_back('\n');
+    if (g_last_log.size() > LOG_CAP) {
+        size_t cut = g_last_log.size() - LOG_CAP + 32;
+        size_t next = g_last_log.find('\n', cut);
+        if (next != std::string::npos) g_last_log.erase(0, next + 1);
+        else g_last_log.erase(0, cut);
+    }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_ru_jarvis_app_llm_NativeLlama_nativeGetLastLog(JNIEnv* env, jobject) {
+    std::string snapshot;
+    {
+        std::lock_guard<std::mutex> guard(log_mutex);
+        snapshot = g_last_log;
+    }
+    auto result = env->NewByteArray(static_cast<jsize>(snapshot.size()));
+    if (result && !snapshot.empty()) env->SetByteArrayRegion(result, 0, static_cast<jsize>(snapshot.size()), reinterpret_cast<const jbyte*>(snapshot.data()));
+    return result;
+}
+
 
 void throwJava(JNIEnv* env, const char* type, const char* message) {
     jclass cls = env->FindClass(type);
@@ -94,6 +130,7 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeFreeContext(
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh, jlong ch, jbyteArray bytes, jint maxTokens) {
+    { std::lock_guard<std::mutex> guard(log_mutex); g_last_log.clear(); }
     LOGD("generate entry model=%lld ctx=%lld maxTokens=%d promptSize=%d", (long long)mh, (long long)ch, maxTokens, bytes ? env->GetArrayLength(bytes) : -1);
     std::lock_guard<std::mutex> lock(model_mutex);
     LOGD("generate mutex acquired");
@@ -161,14 +198,14 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
     for(auto token:tokens) llama_sampler_accept(sampler.get(),token);
     std::string out;
     for(int32_t i=0;i<limit;++i) {
-        if(i<30) LOGD("sample before i=%d",i);
+        LOGD("sample before i=%d",i);
         llama_token token=llama_sampler_sample(sampler.get(),ctx,-1);
         if(i<30) LOGD("sample after i=%d token=%d",i,token);
         if(token==LLAMA_TOKEN_NULL) return fail("Sampling failed");
         if(llama_vocab_is_eog(vocab,token)) break;
         char buf[256];
         int32_t len=llama_token_to_piece(vocab,token,buf,sizeof(buf),0,false);
-        if(i<30) LOGD("piece i=%d token=%d n=%d",i,token,len);
+        if(i<30) LOGD("piece i=%d token=%d len=%d",i,token,len);
         if(len==INT32_MIN) return fail("Token conversion overflow");
         if(len<0) {
             std::vector<char> large(static_cast<size_t>(-len));
