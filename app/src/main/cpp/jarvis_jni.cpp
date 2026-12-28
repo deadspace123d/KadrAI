@@ -106,7 +106,7 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeCreateContext(
     params.n_ctx = static_cast<uint32_t>(nCtx);
     params.n_threads = nThreads;
     params.n_threads_batch = nThreads;
-    params.no_perf = true; // b13727 disables timing when true; enable timings for diagnostics
+    params.no_perf = false;
     LOGD("ctx params: n_ctx=%u n_batch=%u n_ubatch=%u n_threads=%d n_threads_batch=%d flash_attn=%d type_k=%d type_v=%d offload_kqv=%d no_perf=%d",params.n_ctx,params.n_batch,params.n_ubatch,params.n_threads,params.n_threads_batch,(int)params.flash_attn_type,(int)params.type_k,(int)params.type_v,(int)params.offload_kqv,(int)params.no_perf);
     auto* ctx = llama_init_from_model(model, params);
     LOGD("context created=%d",ctx != nullptr);
@@ -158,7 +158,8 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
     LOGD("nCtx=%u nBatch=%u nUbatch=%u nThreads=%d nThreadsBatch=%d", nc, nb, llama_n_ubatch(ctx), llama_n_threads(ctx), llama_n_threads_batch(ctx));
     if (static_cast<uint32_t>(n) >= nc || !nb) return fail("Prompt exceeds context size");
     int32_t limit = static_cast<int32_t>(std::min<uint32_t>(static_cast<uint32_t>(maxTokens), nc-static_cast<uint32_t>(n)));
-    int32_t bs = 1; // diagnostic: process prompt one token at a time
+    int32_t bs = std::min<int32_t>(nb, JARVIS_PROMPT_BATCH);
+    LOGD("prompt batch size=%d", bs);
     const bool hasEncoder = llama_model_has_encoder(model);
     LOGD("model has encoder=%d", hasEncoder ? 1 : 0);
     if (hasEncoder) return fail("Encoder models are not supported");
