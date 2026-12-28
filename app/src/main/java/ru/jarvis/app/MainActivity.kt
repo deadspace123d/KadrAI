@@ -10,6 +10,9 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +46,7 @@ fun JarvisScreen() {
     val engine = remember { LlmEngine() }
     val scope = rememberCoroutineScope()
     var testing by remember { mutableStateOf(false) }
+    var nativeLog by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             testing = true
@@ -147,9 +151,15 @@ fun JarvisScreen() {
                             messages.add("assistant" to ("Ошибка: " + e.message))
                         } catch (e: LinkageError) {
                             messages.add("assistant" to ("Ошибка JNI: " + e.message))
-                        } finally { testing = false; status = if (engine.isReady) "Модель загружена. Контекст создан" else "Модель не готова" }
+                        } finally { nativeLog = runCatching { engine.getLastLog() }.getOrDefault(nativeLog); testing = false; status = if (engine.isReady) "Модель загружена. Контекст создан" else "Модель не готова" }
                     }
                 }) { Text("Отправить") }
+                TextButton(onClick = { nativeLog = runCatching { engine.getLastLog() }.getOrElse { "Ошибка чтения лога: ${it.message}" } }) { Text("Показать лог") }
+                if (nativeLog.isNotEmpty()) {
+                    SelectionContainer {
+                        Text(nativeLog, Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()))
+                    }
+                }
             }
         }
     }
