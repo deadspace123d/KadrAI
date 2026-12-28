@@ -17,8 +17,7 @@ set(GGML_CPU ON CACHE BOOL "" FORCE)
 
 # Android cross-compilation must not use host-native CPU detection.
 if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8.2-a+dotprod+i8mm+fp16")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=armv8.2-a+dotprod+i8mm+fp16")
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+i8mm+fp16" CACHE STRING "" FORCE)
     message(STATUS "JARVIS ARM64: NEON dotprod i8mm fp16; OpenMP disabled")
 endif()
 
