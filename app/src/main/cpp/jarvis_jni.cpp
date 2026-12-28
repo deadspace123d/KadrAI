@@ -157,13 +157,12 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
     int32_t limit = static_cast<int32_t>(std::min<uint32_t>(static_cast<uint32_t>(maxTokens), nc-static_cast<uint32_t>(n)));
     int32_t bs = static_cast<int32_t>(std::min<uint32_t>(nb, static_cast<uint32_t>(n)));
     LOGD("memory clear skipped for diagnostic");
-    std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(llama_batch_ext_init(ctx), llama_batch_ext_free);
-    if (!batch) return fail("Batch allocation failed");
-    auto addToken = [&](llama_token token, llama_pos pos, bool logits) {
-        int32_t idx = llama_batch_ext_add_token(batch.get(), 0, token);
-        return idx >= 0 && llama_batch_ext_set_pos(batch.get(), idx, &pos) &&
-            (!logits || llama_batch_ext_set_output_logits(batch.get(), idx, true));
-    };
+    struct Guard {
+        llama_batch b;
+        explicit Guard(int32_t n) : b(llama_batch_init(n,0,1)) {}
+        ~Guard() { llama_batch_free(b); }
+    } batch(bs);
+    if (!batch.b.token || !batch.b.pos || !batch.b.n_seq_id || !batch.b.seq_id || !batch.b.logits) return fail("Batch allocation failed");
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
     if (!sampler) return fail("Sampler allocation failed");
     auto* penalties=llama_sampler_init_penalties(llama_vocab_n_tokens(vocab),64,1.1f,0.0f,0.0f);
@@ -183,12 +182,16 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
     llama_sampler_chain_add(sampler.get(),dist);
     for(int32_t off=0;off<n;) {
         int32_t count=std::min(bs,n-off);
-        llama_batch_ext_clear(batch.get());
+        batch.b.n_tokens=count;
         for(int32_t i=0;i<count;++i) {
-            if (!addToken(tokens[off+i], off+i, off+i==n-1)) return fail("Batch add failed");
+            batch.b.token[i]=tokens[off+i];
+            batch.b.pos[i]=off+i;
+            batch.b.n_seq_id[i]=1;
+            batch.b.seq_id[i][0]=0;
+            batch.b.logits[i]=(off+i==n-1)?1:0;
         }
-        LOGD("prompt decode before offset=%d count=%d n_tokens=%d",off,count,count);
-        int rc=llama_process(ctx,LLAMA_PROCESS_TYPE_DECODE,batch.get()); LOGD("prompt decode after rc=%d",rc);
+        LOGD("prompt decode before offset=%d count=%d n_tokens=%d",off,count,batch.b.n_tokens);
+        int rc=llama_decode(ctx,batch.b); LOGD("prompt decode after rc=%d",rc);
         if(rc!=0) return fail("Prompt decode failed");
         off+=count;
     }
@@ -211,10 +214,14 @@ Java_ru_jarvis_app_llm_NativeLlama_nativeGenerate(JNIEnv* env, jobject, jlong mh
             out.append(large.data(),static_cast<size_t>(len));
         } else out.append(buf,static_cast<size_t>(len));
         if(i+1==limit) break;
-        llama_batch_ext_clear(batch.get());
-        if (!addToken(token,n+i,true)) return fail("Batch add failed");
-        if(i<30) LOGD("generation decode before i=%d n_tokens=1 pos=%d",i,n+i);
-        int rc=llama_process(ctx,LLAMA_PROCESS_TYPE_DECODE,batch.get());
+        batch.b.n_tokens=1;
+        batch.b.token[0]=token;
+        batch.b.pos[0]=n+i;
+        batch.b.n_seq_id[0]=1;
+        batch.b.seq_id[0][0]=0;
+        batch.b.logits[0]=1;
+        if(i<30) LOGD("generation decode before i=%d n_tokens=%d pos=%d",i,batch.b.n_tokens,batch.b.pos[0]);
+        int rc=llama_decode(ctx,batch.b);
         if(i<30) LOGD("generation decode after i=%d rc=%d",i,rc);
         if(rc!=0) return fail("Generation decode failed");
     }
