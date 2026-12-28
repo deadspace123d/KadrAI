@@ -10,6 +10,7 @@ internal class NativeLlama {
     external fun nativeLoad(path: String): Long
     external fun nativeFree(handle: Long)
     external fun nativeCreateContext(modelHandle: Long, nCtx: Int, nThreads: Int): Long
+    external fun nativeGetLastLog(): ByteArray
     external fun nativeGenerate(modelHandle: Long, ctxHandle: Long, prompt: ByteArray, maxTokens: Int): ByteArray
     external fun nativeFreeContext(contextHandle: Long)
 }
